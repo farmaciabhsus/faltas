@@ -261,7 +261,11 @@ function novoEstado(){
 function migrar(o){
   const b=novoEstado(); const s=Object.assign(b,o);
   s.param=Object.assign(b.param,o.param||{}); s.param.denom=s.param.denom||{};
-  s.indImp=s.indImp||{}; s.log=s.log||[]; return s;
+  s.indImp=s.indImp||{}; s.log=s.log||[];
+  /* itens que já estavam fora da planilha diária antes desta versão: param de contar a partir do último CSV aplicado */
+  const dlc=s.csv&&s.csv.dataLanc;
+  (s.eps||[]).forEach(e=>{ if(!e.fim&&e.lista===false&&e.motivo!==MOTIVO_SUSP&&!e.foraDesde&&dlc) e.foraDesde=dlc; });
+  return s;
 }
 let storageOk = true;
 function carregar(){
@@ -316,10 +320,21 @@ function diasEmFalta(e, ref){ return diffDays(e.ini, e.fim || (ref||hoje())) + (
 
 /* Dias marcados por medicamento/mês (mesma lógica do arquivo Consolidado: dia marcado = medicamento em falta naquele dia).
    Falta em aberto vale até hoje (inclusive). */
+/* Está na Planilha de Faltas diária? (lista principal = totalmente desabastecido; ou bloco "suspenso temporário") */
+const naPlanilhaDiaria = e => e.motivo===MOTIVO_SUSP || e.lista!==false;
+/* Último dia que conta como falta no Consolidado/Indicador: contagem corrida (todos os dias, inclusive fins de semana
+   e feriados), do dia de entrada até o fim da falta — ou até hoje, se ainda está na planilha diária.
+   Item que saiu da planilha diária (fora da lista do SIGAF) para de contar no dia em que saiu. */
+function fimContado(e,H){
+  let f=e.fim||H;
+  if(!naPlanilhaDiaria(e)&&e.foraDesde&&validISO(e.foraDesde)){ const c=addDays(e.foraDesde,-1); if(c<f) f=c; }
+  return f<e.ini?null:f;
+}
 function diasPorMed(ano){
   const H=hoje(), a0=`${ano}-01-01`, a1=`${ano}-12-31`, res=new Map();
   S.eps.forEach(e=>{
-    const ini = e.ini>a0?e.ini:a0; let fim = e.fim || H; if(fim>a1) fim=a1; if(!e.fim && H<a0) return;
+    const fc=fimContado(e,H); if(!fc) return;
+    const ini = e.ini>a0?e.ini:a0; const fim = fc>a1?a1:fc;
     if(ini>fim) return;
     if(!res.has(e.med)) res.set(e.med, Array.from({length:12},()=>new Set()));
     const arr=res.get(e.med);
@@ -344,7 +359,8 @@ function indicadorMes(ano, mi){
   const cont={}; for(let d=1; d<=nd; d++) cont[d]={md:0,ee:0,ds:0,rf:0};
   const m0=isoOf(ano,mi+1,1), m1=isoOf(ano,mi+1,nd);
   S.eps.forEach(e=>{
-    const ini=e.ini>m0?e.ini:m0; let fim=e.fim||H; if(fim>m1) fim=m1; if(ini>fim) return;
+    const fc=fimContado(e,H); if(!fc) return;
+    const ini=e.ini>m0?e.ini:m0; const fim=fc>m1?m1:fc; if(ini>fim) return;
     const col=(MOTIVOS.find(x=>x.nome===e.motivo)||MOTIVOS[0]).col;
     for(let n=dnum(ini); n<=dnum(fim); n++){ cont[+dfrom(n).slice(8,10)][col]++; }
   });
@@ -490,18 +506,29 @@ function construirHist(P){
     g.ds=[]; g.dias.forEach((set,mi)=>set.forEach(d=>g.ds.push(dnum(isoOf(ano,mi+1,d))))); g.ds.sort((a,b)=>a-b);
     if(g.ds.length){ const l=g.ds[g.ds.length-1]; if(ultimo===null||l>ultimo) ultimo=l; }
   });
-  const ultimoISO=ultimo===null?null:dfrom(ultimo), H=hoje(), meds=[], eps=[]; let seq=1, dm=0;
+  /* Dias "preenchidos" = dias em que a planilha marcou pelo menos um medicamento. Dias em que ninguém foi marcado
+     (fins de semana, feriados, dias sem atualização) não interrompem uma falta: a contagem é corrida. */
+  const preench=new Set(); grupos.forEach(g=>g.ds.forEach(n=>preench.add(n)));
+  const MAX_PONTE=5;
+  const ultimoISO=ultimo===null?null:dfrom(ultimo), H=hoje(), meds=[], eps=[]; let seq=1, dm=0, pontes=0;
   [...grupos.values()].sort(cmpNome).forEach(g=>{
-    const id='m'+(seq++); meds.push({id,nome:g.nome,alias:g.alias}); const ds=g.ds; dm+=ds.length;
+    const id='m'+(seq++); meds.push({id,nome:g.nome,alias:g.alias}); const ds=g.ds;
     for(let i=0;i<ds.length;){
-      let j=i; while(j+1<ds.length && ds[j+1]===ds[j]+1) j++;
-      const ini=dfrom(ds[i]), fimD=dfrom(ds[j]);
+      let j=i;
+      while(j+1<ds.length){
+        const gap=ds[j+1]-ds[j]-1;
+        if(gap===0){ j++; continue; }
+        if(gap<=MAX_PONTE){ let vazio=true; for(let n=ds[j]+1;n<ds[j+1];n++){ if(preench.has(n)){ vazio=false; break; } }
+          if(vazio){ j++; pontes++; continue; } }
+        break;
+      }
+      const ini=dfrom(ds[i]), fimD=dfrom(ds[j]); dm+=ds[j]-ds[i]+1;
       const aberto=ultimoISO && fimD===ultimoISO && diffDays(ultimoISO,H)<=7;
       eps.push({id:'e'+(seq++),med:id,ini,fim:aberto?null:fimD,motivo:MOTIVOS[0].nome,mi:false,lista:null,prev:'',iniIncerto:ini===`${ano}-01-01`,origem:'historico'});
       i=j+1;
     }
   });
-  return {meds,eps,seq,ultimoISO,dm,ano};
+  return {meds,eps,seq,ultimoISO,dm,ano,pontes};
 }
 function renderHist(){
   const P=PLAN, R=construirHist(P), abertos=R.eps.filter(e=>!e.fim).length, incertos=R.eps.filter(e=>e.iniIncerto).length;
@@ -516,7 +543,8 @@ function renderHist(){
     <div class="kpis"><div class="kpi"><div class="v">${R.meds.length}</div><div class="l">medicamentos no cadastro</div></div>
       <div class="kpi"><div class="v">${R.eps.length}</div><div class="l">faltas (períodos contínuos) encontradas</div></div>
       <div class="kpi"><div class="v">${abertos}</div><div class="l">em falta na última data (${fmtBR(R.ultimoISO)})</div></div>
-      <div class="kpi"><div class="v">${R.dm}</div><div class="l">dias-medicamento em falta</div></div></div>
+      <div class="kpi"><div class="v">${R.dm}</div><div class="l">dias-medicamento em falta (dias corridos)</div></div></div>
+    ${R.pontes?`<div class="msg info"><b>${R.pontes}</b> ${plural(R.pontes,'interrupção','interrupções')} causada${R.pontes>1?'s':''} só por dias sem preenchimento na planilha (fins de semana, feriados) ${R.pontes>1?'foram ignoradas':'foi ignorada'}: a falta segue contínua e esses dias entram na contagem.</div>`:''}
     ${incertos?`<div class="msg info"><b>${incertos}</b> ${plural(incertos,'falta começa','faltas começam')} em 01/01/${P.ano}, o primeiro dia da planilha — a data real de início pode ser anterior. Depois você pode corrigir em <i>Faltas → Editar</i> ou importando a Planilha de Faltas (Importações, opcional).</div>`:''}
     <div class="msg info">Todos os períodos importados ficam com o motivo <b>${esc(MOTIVOS[0].nome)}</b> (o histórico não guarda motivo). Ajuste na aba Faltas ou importe a Planilha de Faltas para trazer os motivos reais.</div>
     ${P.avisos.length?`<div class="msg warn">${P.avisos.slice(0,4).map(esc).join('<br>')}</div>`:''}
@@ -651,7 +679,7 @@ ACT.csvAplicar=()=>{
   P.totais.forEach(t=>{           // 2) episódios
     const medId=t._med; if(ids.has(medId)) return; ids.add(medId);
     const ab=epAberto(medId);
-    if(ab){ ab.lista=true; cont++; }
+    if(ab){ ab.lista=true; delete ab.foraDesde; cont++; }
     else if(P.incluir[t.k]!==false){
       let ini=dl; const fechados=(IDX.eps.get(medId)||[]).filter(e=>e.fim&&e.fim>=ini);
       if(fechados.length) ini=addDays(fechados.reduce((m,e)=>e.fim>m?e.fim:m,ini),1);
@@ -662,9 +690,9 @@ ACT.csvAplicar=()=>{
     if((P.acaoSai[e.id]||'encerrar')==='encerrar'){
       const custom=P.acaoSaiData[e.id]; const f=(custom&&validISO(custom))?custom:addDays(dl,-1);
       e.fim=f<e.ini?e.ini:f; enc++;
-    } else { e.lista=false; fora++; }
+    } else { e.lista=false; e.foraDesde=dl; fora++; }
   });
-  S.eps.filter(e=>!e.fim&&e.lista==null&&!ids.has(e.med)).forEach(e=>{ e.lista=false; });
+  S.eps.filter(e=>!e.fim&&e.lista==null&&!ids.has(e.med)).forEach(e=>{ e.lista=false; e.foraDesde=dl; });
   S.csv={arquivo:P.arquivo,dataLista:P.csv.dataLista,dataLanc:dl,aplicadoEm:agoraBR(),total:ids.size};
   logar('Lista diária (CSV)',P.arquivo,`${novos} ${plural(novos,'nova','novas')} · ${enc} ${plural(enc,'encerrada','encerradas')} · ${cont} continuam${criados?` · ${criados} cadastrados`:''}`);
   fecharModal(); commit(); toast(`Lista atualizada: ${novos} novas, ${enc} encerradas, ${cont} continuam.`);
@@ -763,7 +791,7 @@ ACT.plAplicar=()=>{
         }
         ab.travaIni=true; // decisão tomada: fica salva, não pergunta de novo nas próximas importações
       }
-      ab.motivo=t.motivo; ab.mi=true; ab.lista=(t.motivo!==MOTIVO_SUSP); ab.prev=t.prev||ab.prev||''; n++;
+      ab.motivo=t.motivo; ab.mi=true; ab.lista=(t.motivo!==MOTIVO_SUSP); delete ab.foraDesde; ab.prev=t.prev||ab.prev||''; n++;
     } else {
       let ini=t.ini; const fech=(IDX.eps.get(medId)||[]).filter(e=>e.fim&&e.fim>=ini);
       if(fech.length) ini=addDays(fech.reduce((m,e)=>e.fim>m?e.fim:m,ini),1);
@@ -984,7 +1012,7 @@ function renderTabelaFaltas(){
 }
 const achaEp=id=>S.eps.find(e=>e.id===id);
 CHG.fMot=t=>{ const e=achaEp(t.dataset.id); e.motivo=t.value; e.mi=true; salvar(); const n=$('#tab-consultas .kpi.warn'); commit(); };
-CHG.fLista=t=>{ achaEp(t.dataset.id).lista=t.checked; salvar(); const k=$$('#tab-consultas .kpi .v'); if(k[1]) k[1].textContent=emFaltaHoje().filter(e=>e.lista===true).length; };
+CHG.fLista=t=>{ const ep=achaEp(t.dataset.id); ep.lista=t.checked; if(t.checked) delete ep.foraDesde; else if(!ep.foraDesde) ep.foraDesde=hoje(); salvar(); const k=$$('#tab-consultas .kpi .v'); if(k[1]) k[1].textContent=emFaltaHoje().filter(e=>e.lista===true).length; };
 function msgRg(html,tipo){ $('#rgMsg').innerHTML=html?`<div class="msg ${tipo||'err'}">${html}</div>`:''; }
 PICK_ONSEL.rg=m=>{ $('#rgMed').value=m.nome; msgRg(''); };
 ACT.registrar=()=>{
@@ -1025,6 +1053,7 @@ ACT.eSalvar=b=>{
   if(fim&&(!validISO(fim)||fim<ini)) return falha('O último dia em falta não pode ser anterior ao início.');
   const cf=sobrepoe(e.med,ini,fim,e.id); if(cf) return falha(`Sobrepõe outra falta deste medicamento (${fmtBR(cf.ini)} a ${cf.fim?fmtBR(cf.fim):'em aberto'}).`);
   Object.assign(e,{ini,fim,prev,motivo:$('#eMot').value,mi:true,lista:$('#eLista').checked,iniIncerto:e.iniIncerto&&ini===e.ini,travaIni:$('#eTrava').checked});
+  if(e.lista) delete e.foraDesde; else if(!e.foraDesde&&!e.fim) e.foraDesde=hoje();
   fecharModal(); commit(); toast('Registro atualizado.');
 };
 ACT.fEnc=b=>{
@@ -1151,7 +1180,7 @@ function htmlExportacoes(){
   const dm=diasPorMed(S.ano); let comFalta=0; dm.forEach(a=>{ if(a.some(s=>s.size)) comFalta++; });
   return `<div class="grid2">
     <div class="card"><h2>Med_em_falta_Consolidado</h2>
-      <p class="lead">Arquivo Excel no mesmo formato do original: uma aba por mês (dia a dia, 1 = em falta) e a aba Consolidado com os totais mensais.</p>
+      <p class="lead">Gerado automaticamente a partir da Planilha de Faltas diária: todo item que está (ou esteve) na planilha recebe “1” em cada dia, do dia de entrada em falta até hoje ou até o fim da falta — dias corridos, inclusive fins de semana e feriados. Também sai junto, sozinho, sempre que você baixa a Planilha de Faltas. Mesmo formato do original: uma aba por mês e a aba Consolidado com os totais.</p>
       <div class="msg info" style="margin-top:0"><b>${S.meds.length}</b> medicamentos no cadastro · <b>${comFalta}</b> com falta em ${S.ano}.</div>
       <button class="btn" data-act="expCons">Conferir e exportar</button></div>
     <div class="card"><h2>Planilha de Faltas (diária)</h2>
@@ -1185,14 +1214,14 @@ function linhasConsolidado(ano){
 function renderExpCons(){
   const P=PLAN, L=linhasConsolidado(P.ano), com=L.filter(l=>l.soma>0), mostrar=P.semFalta?L:com;
   const somaMes=Array(12).fill(0); L.forEach(l=>l.tot.forEach((n,i)=>somaMes[i]+=n));
-  const dias=L.reduce((a,l)=>a+l.soma,0), abertas=emFaltaHoje().length;
+  const dias=L.reduce((a,l)=>a+l.soma,0), abertas=emFaltaHoje().filter(naPlanilhaDiaria).length, foraPl=emFaltaHoje().length-abertas;
   return {titulo:'Conferir Med_em_falta_Consolidado',
     corpo:`<div class="row" style="margin-bottom:10px"><div class="field" style="max-width:120px"><label for="xAno">Ano</label><select id="xAno" data-chg="expAno">${optAnos(P.ano)}</select></div>
       <label class="chk" style="margin-bottom:8px"><input type="checkbox" data-chg="expSem" ${P.semFalta?'checked':''}> Mostrar também os medicamentos sem falta em ${P.ano}</label></div>
     <div class="kpis"><div class="kpi"><div class="v">${L.length}</div><div class="l">linhas no arquivo (todo o cadastro, como no original)</div></div>
       <div class="kpi"><div class="v">${com.length}</div><div class="l">medicamentos com falta em ${P.ano}</div></div>
       <div class="kpi"><div class="v">${dias}</div><div class="l">dias-medicamento em falta</div></div></div>
-    ${abertas?`<div class="msg info">As ${abertas} ${plural(abertas,'falta em aberto conta','faltas em aberto contam')} até hoje (${fmtBR(hoje())}), inclusive.</div>`:''}
+    ${abertas?`<div class="msg info">Os ${abertas} ${plural(abertas,'item da Planilha de Faltas diária conta','itens da Planilha de Faltas diária contam')} até hoje (${fmtBR(hoje())}), inclusive, em dias corridos.${foraPl?` ${foraPl} ${plural(foraPl,'item em falta fora da planilha diária só conta','itens em falta fora da planilha diária só contam')} até o dia em que saiu da planilha.`:''}</div>`:''}
     <div class="tbl-wrap" style="max-height:430px"><table class="t"><thead><tr><th>Medicamento</th>${MESES_ABR.map(a=>`<th class="num">${a}</th>`).join('')}<th class="num">Total</th></tr></thead><tbody>
     ${mostrar.map(l=>`<tr><td class="name">${esc(l.m.nome)}</td>${l.tot.map(n=>`<td class="num">${n||''}</td>`).join('')}<td class="num"><b>${l.soma}</b></td></tr>`).join('')}
     <tr><td class="name"><b>Total do mês</b></td>${somaMes.map(n=>`<td class="num"><b>${n}</b></td>`).join('')}<td class="num"><b>${dias}</b></td></tr></tbody></table></div>
@@ -1254,7 +1283,15 @@ function itensPlanilha(P){
   return {principal,fora,suspensos,
     finalP:[...principal,...fora].filter(x=>x.sel), finalS:suspensos.filter(x=>x.sel)};
 }
-ACT.expPlan=()=>{ PLAN={tipo:'expPlan',ord:'nome',off:new Set(),on:new Set()}; abrirModal(renderExpPlan); };
+ACT.expPlan=()=>{ PLAN={tipo:'expPlan',ord:'nome',off:new Set(),on:new Set(),comCons:true}; abrirModal(renderExpPlan); };
+CHG.plCons=t=>{ PLAN.comCons=t.checked; };
+/* Consolidado gerado automaticamente junto com a Planilha de Faltas diária */
+async function baixarConsolidadoJunto(){
+  const ano=+hoje().slice(0,4), buf=await gerarConsolidado(ano);
+  await new Promise(r=>setTimeout(r,600)); // pequeno intervalo para o navegador aceitar o segundo download
+  baixar(buf,`Med_em_falta_Consolidado_${ano}.xlsx`,MIME_XLSX);
+  logar('Exportação',`Med_em_falta_Consolidado_${ano}.xlsx`,'gerado automaticamente junto com a Planilha de Faltas');
+}
 CHG.plOrd=t=>{ PLAN.ord=t.value; desenharModal(true); };
 CHG.plSel=t=>{ const id=t.dataset.id, g=t.dataset.g; if(g==='f'){ t.checked?PLAN.on.add(id):PLAN.on.delete(id); } else { t.checked?PLAN.off.delete(id):PLAN.off.add(id); } desenharModal(true); };
 const txtPrev=p=>p?fmtBR(p):'Sem Previsão';
@@ -1269,6 +1306,7 @@ function renderExpPlan(){
   return {titulo:'Conferir a Planilha de Faltas',
     corpo:`<div class="row" style="margin-bottom:8px;justify-content:space-between"><div class="muted small" style="flex:1;min-width:240px">Atualização: <b>${fmtBR(H)}</b>${S.csv?` · lista do SIGAF de <b>${fmtBR(S.csv.dataLista||S.csv.dataLanc)}</b>`:' · nenhum CSV diário aplicado ainda'}. “Dias em falta” = hoje − dia de entrada.</div>
       <div class="field" style="min-width:190px"><label for="pOrd">Ordenar por</label><select id="pOrd" data-chg="plOrd"><option value="nome" ${P.ord==='nome'?'selected':''}>Nome do medicamento</option><option value="dias" ${P.ord==='dias'?'selected':''}>Mais dias em falta</option><option value="ini" ${P.ord==='ini'?'selected':''}>Data de entrada</option></select></div></div>
+    <div class="msg info" style="margin-top:0"><label class="chk"><input type="checkbox" data-chg="plCons" ${P.comCons?'checked':''}> Gerar junto, automaticamente, o <b>Med_em_falta_Consolidado_${hoje().slice(0,4)}.xlsx</b> atualizado com os itens da planilha diária</label></div>
     ${semLista?`<div class="msg warn">Nenhum item está marcado como “totalmente desabastecido”. Aplique o CSV diário em Importações, ou marque os itens na aba Faltas.</div>`:''}
     ${semMot?`<div class="msg warn"><b>${semMot}</b> ${plural(semMot,'item está','itens estão')} com motivo ainda não confirmado (vem como “Motivos Diversos”). Confirme na aba Faltas antes de enviar, se necessário.</div>`:''}
     <h3 style="margin-top:6px">Medicamentos em falta (${R.finalP.length} de ${R.principal.length}${R.fora.length?`, mais ${R.fora.filter(x=>x.sel).length} adicionados`:''})</h3>
@@ -1282,12 +1320,16 @@ function renderExpPlan(){
 }
 const nomePlan=()=>{ const h=hoje(); return `Planilha_de_Faltas_${h.slice(8)}_${h.slice(5,7)}_${h.slice(0,4)}`; };
 ACT.expPlanXlsx=()=>executar('Gerando o Excel…',async()=>{
-  const R=itensPlanilha(PLAN), buf=await gerarPlanilhaXlsx(R.finalP,R.finalS); baixar(buf,nomePlan()+'.xlsx',MIME_XLSX);
-  logar('Exportação',nomePlan()+'.xlsx',`${R.finalP.length} itens + ${R.finalS.length} suspensos`); salvar(); toast('Excel gerado.');
+  const cons=PLAN.comCons, R=itensPlanilha(PLAN), buf=await gerarPlanilhaXlsx(R.finalP,R.finalS); baixar(buf,nomePlan()+'.xlsx',MIME_XLSX);
+  logar('Exportação',nomePlan()+'.xlsx',`${R.finalP.length} itens + ${R.finalS.length} suspensos`);
+  if(cons) await baixarConsolidadoJunto();
+  salvar(); toast(cons?'Planilha e Consolidado gerados.':'Excel gerado.');
 });
 ACT.expPlanPdf=()=>executar('Gerando o PDF…',async()=>{
-  const R=itensPlanilha(PLAN); libPDF(); const blob=gerarPlanilhaPDF(R.finalP,R.finalS); baixar(blob,nomePlan()+'.pdf');
-  logar('Exportação',nomePlan()+'.pdf',`${R.finalP.length} itens + ${R.finalS.length} suspensos`); salvar(); toast('PDF gerado.');
+  const cons=PLAN.comCons, R=itensPlanilha(PLAN); libPDF(); const blob=gerarPlanilhaPDF(R.finalP,R.finalS); baixar(blob,nomePlan()+'.pdf');
+  logar('Exportação',nomePlan()+'.pdf',`${R.finalP.length} itens + ${R.finalS.length} suspensos`);
+  if(cons){ libExcel(); await baixarConsolidadoJunto(); }
+  salvar(); toast(cons?'PDF e Consolidado gerados.':'PDF gerado.');
 });
 const TEAL_ESCURO='FF31859C', AZUL_CLARO='FFB7DEE8', VERDE_CLARO='FFD7E4BD', NAVY_AVISO='FF002060';
 async function gerarPlanilhaXlsx(P,Sp){
@@ -1335,34 +1377,44 @@ async function gerarPlanilhaXlsx(P,Sp){
   ws.addConditionalFormatting({ref:`F1:F${Math.max(r-1,4)}`,rules:[{type:'containsText',operator:'containsText',text:'Sem Estoque Estadual',formulae:[`NOT(ISERROR(SEARCH("Sem Estoque Estadual",F1)))`],style:{fill:{type:'pattern',pattern:'solid',bgColor:{argb:ROSA}}}}]});
   return wb.xlsx.writeBuffer();
 }
+/* PDF da Planilha de Faltas: mesmas colunas visíveis do Excel (sem "Hoje" e "Motivo").
+   Começa com letra grande e reduz só o necessário para a listagem inteira caber em UMA página A4. */
 function gerarPlanilhaPDF(P,Sp){
-  const {jsPDF}=window.jspdf, doc=new jsPDF({unit:'mm',format:'a4',orientation:'portrait'}), H=hoje();
-  doc.setFont('helvetica','bold'); doc.setFontSize(15); doc.setTextColor(49,133,156); doc.text('Planilha de Faltas de Medicamentos',14,16);
-  doc.setFont('helvetica','normal'); doc.setFontSize(9); doc.setTextColor(90,99,80);
-  doc.text(`Atualização: ${dataHoraArq()}   |   Referência: ${fmtBR(H)}   |   ${P.length} ${plural(P.length,'medicamento em falta','medicamentos em falta')}`,14,22);
-  const corpo=l=>l.map(x=>[x.nome,fmtBR(x.ini),fmtBR(H),String(x.dias),txtPrev(x.prev),x.motivo]);
-  // mesma escala de cor do Excel (entrada mais antiga = mais vermelha) para a coluna "Dia entrada em falta"
-  const escala=l=>{ const ds=l.map(x=>dnum(x.ini)); const mn=Math.min(...ds), mx=Math.max(...ds)||mn+1;
+  const {jsPDF}=window.jspdf, H=hoje(), PT=0.3528; // 1 pt em mm
+  const corpo=l=>l.map(x=>[x.nome,fmtBR(x.ini),String(x.dias),txtPrev(x.prev)]);
+  const cabec=['Medicamento em falta','Dia entrada em falta','Dias em falta','Previsão chegada'];
+  // mesma escala de cor do Excel (entrada mais antiga = mais vermelha) na coluna "Dia entrada em falta"
+  const escala=l=>{ const ds=l.map(x=>dnum(x.ini)); const mn=Math.min(...ds), mx=Math.max(...ds);
     return x=>{ const t=mx>mn?(dnum(x.ini)-mn)/(mx-mn):1, c1=[248,105,107], c2=[252,252,255];
       return c1.map((v,i)=>Math.round(v+(c2[i]-v)*t)); }; };
-  const estilo=(cor)=>({startY:0,theme:'grid',margin:{left:14,right:14,top:16,bottom:16},styles:{font:'helvetica',fontSize:8,cellPadding:1.7,lineColor:[190,190,190],lineWidth:.15,textColor:[30,30,30],overflow:'linebreak',valign:'middle'},
-    headStyles:{fillColor:cor,textColor:[20,45,55],halign:'center',fontStyle:'normal',fontSize:7.5},
-    columnStyles:{0:{cellWidth:'auto',halign:'left'},1:{cellWidth:22,halign:'center'},2:{cellWidth:20,halign:'center'},3:{cellWidth:15,halign:'center'},4:{cellWidth:23,halign:'center'},5:{cellWidth:38,halign:'center'}},
-    didParseCell:d=>{ if(d.section==='body'&&d.column.index===5&&d.cell.raw===MOTIVOS[1].nome) d.cell.styles.fillColor=[255,199,206]; if(d.section==='body'&&d.column.index===3) d.cell.styles.fontStyle='bold'; }});
-  const cabec=['Medicamento em falta','Dia entrada em falta','Hoje','Dias em falta','Previsão chegada','Motivo'];
-  const corP=escala(P.length?P:[{ini:H}]);
-  doc.autoTable({...estilo([183,222,232]),startY:27,head:[cabec],body:P.length?corpo(P):[[{content:'Nenhum medicamento em falta na lista.',colSpan:6,styles:{halign:'center',textColor:[90,99,80]}}]],
-    didParseCell:d=>{ if(d.section==='body'&&d.column.index===1&&P[d.row.index]) d.cell.styles.fillColor=corP(P[d.row.index]); if(d.section==='body'&&d.column.index===5&&d.cell.raw===MOTIVOS[1].nome) d.cell.styles.fillColor=[255,199,206]; if(d.section==='body'&&d.column.index===3) d.cell.styles.fontStyle='bold'; }});
-  if(Sp.length){
-    let y=doc.lastAutoTable.finalY+9; if(y>255){ doc.addPage(); y=20; }
-    doc.setFont('helvetica','bold'); doc.setFontSize(10); doc.setTextColor(120,150,70); doc.text('Medicamento suspenso temporário',14,y-2);
-    const corS=escala(Sp);
-    doc.autoTable({...estilo([215,228,189]),startY:y,head:[cabec],body:corpo(Sp),
-      didParseCell:d=>{ if(d.section==='body'&&d.column.index===1&&Sp[d.row.index]) d.cell.styles.fillColor=corS(Sp[d.row.index]); if(d.section==='body'&&d.column.index===5&&d.cell.raw===MOTIVOS[1].nome) d.cell.styles.fillColor=[255,199,206]; if(d.section==='body'&&d.column.index===3) d.cell.styles.fontStyle='bold'; }});
-  }
+  const corP=escala(P.length?P:[{ini:H}]), corS=escala(Sp.length?Sp:[{ini:H}]);
+  const ML=10, MT=10, MB=14;
+  const montar=fs=>{
+    const doc=new jsPDF({unit:'mm',format:'a4',orientation:'portrait'});
+    const ft=Math.max(fs+3,9), fsub=Math.max(fs-2,6), fh=Math.max(fs-1,5);
+    let y=MT+ft*PT;
+    doc.setFont('helvetica','bold'); doc.setFontSize(ft); doc.setTextColor(49,133,156); doc.text('Planilha de Faltas de Medicamentos',ML,y);
+    y+=fsub*PT*1.6; doc.setFont('helvetica','normal'); doc.setFontSize(fsub); doc.setTextColor(90,99,80);
+    doc.text(`Atualização: ${dataHoraArq()}   |   ${P.length} ${plural(P.length,'medicamento em falta','medicamentos em falta')}${Sp.length?`   |   ${Sp.length} ${plural(Sp.length,'suspenso','suspensos')}`:''}`,ML,y);
+    y+=fsub*PT+1.5;
+    const base={theme:'grid',margin:{left:ML,right:ML,top:MT,bottom:MB},
+      styles:{font:'helvetica',fontSize:fs,cellPadding:Math.max(.5,fs*.07),lineColor:[150,150,150],lineWidth:.15,textColor:[20,20,20],overflow:'linebreak',valign:'middle'},
+      headStyles:{textColor:[20,45,55],halign:'center',valign:'middle',fontStyle:'normal',fontSize:fh},
+      columnStyles:{0:{cellWidth:'auto',halign:'left'},1:{cellWidth:Math.max(17,fs*2.2),halign:'center'},2:{cellWidth:Math.max(13,fs*1.6),halign:'center',fontStyle:'bold'},3:{cellWidth:Math.max(18,fs*2.4),halign:'center'}}};
+    const pinta=(lista,cor)=>d=>{ if(d.section==='body'&&d.column.index===1&&lista[d.row.index]) d.cell.styles.fillColor=cor(lista[d.row.index]); };
+    doc.autoTable({...base,headStyles:{...base.headStyles,fillColor:[183,222,232]},startY:y,head:[cabec],
+      body:P.length?corpo(P):[[{content:'Nenhum medicamento em falta na lista.',colSpan:4,styles:{halign:'center',textColor:[90,99,80]}}]],didParseCell:pinta(P,corP)});
+    if(Sp.length){
+      doc.autoTable({...base,headStyles:{...base.headStyles,fillColor:[215,228,189],fontStyle:'bold'},startY:doc.lastAutoTable.finalY+fs*PT*1.2,
+        head:[['Medicamento suspenso temporário',...cabec.slice(1)]],body:corpo(Sp),didParseCell:pinta(Sp,corS)});
+    }
+    return doc;
+  };
+  let doc=null;
+  for(let fs=18; fs>=3.5; fs-=0.5){ doc=montar(fs); if(doc.internal.getNumberOfPages()===1) break; }
   const n=doc.internal.getNumberOfPages();
   for(let i=1;i<=n;i++){ doc.setPage(i); doc.setFont('helvetica','normal'); doc.setFontSize(8); doc.setTextColor(120,128,110);
-    doc.text(`Página ${i} de ${n}`,196,290,{align:'right'}); doc.text('Controle de faltas de medicamentos',14,290); }
+    if(n>1) doc.text(`Página ${i} de ${n}`,200,291,{align:'right'}); doc.text('Controle de faltas de medicamentos',ML,291); }
   return doc.output('blob');
 }
 
@@ -1505,6 +1557,9 @@ function renderParam(){
     <div class="row" style="margin-top:12px"><div class="field" style="max-width:150px"><label for="pmDenTodos">Novo valor a partir de</label><input type="number" id="pmDenTodos" min="1" step="1" placeholder="ex.: 235"></div>
       <div class="field" style="max-width:150px"><label for="pmDenMes">Mês</label><select id="pmDenMes">${MESES.map((m,i)=>`<option value="${i+1}">${m}</option>`).join('')}</select></div>
       <button class="btn ghost" data-act="pmDenTodos">Aplicar (repete nos meses seguintes)</button></div></div>
+  <div class="card"><h2>Contagem de dias corridos</h2>
+    <p class="lead">Os dias em falta são contados de forma direta: todos os dias do calendário, sem excluir fins de semana, feriados ou dias sem atualização. Se o histórico foi importado antes desta correção, uma mesma falta pode ter ficado quebrada em vários períodos (ex.: sexta → segunda). Use o botão abaixo para encontrar e unir essas quebras.</p>
+    <button class="btn ghost" data-act="ponteAbrir">Procurar faltas interrompidas por fim de semana / feriado</button></div>
   <div class="card" id="pmCadCard">
     <div class="card-head"><div class="card-head-main">
       <div><div class="eyebrow">Cadastro único</div><h2>Medicamentos: cadastro e histórico</h2>
@@ -1687,6 +1742,48 @@ ACT.medExcluir=b=>{
 ACT.medExcluirOk=b=>{
   const m=S.meds.find(x=>x.id===b.dataset.id); S.eps=S.eps.filter(e=>e.med!==m.id); S.meds.splice(S.meds.indexOf(m),1);
   logar('Cadastro',m.nome,'medicamento excluído'); fecharModal(); commit(); toast('Medicamento excluído.');
+};
+
+/* ---------- unir faltas interrompidas por dias não preenchidos ---------- */
+const DSEM=['dom','seg','ter','qua','qui','sex','sáb'];
+const diaSem=iso=>new Date(dnum(iso)*864e5).getUTCDay();
+function interrupcoes(maxGap){
+  const out=[];
+  IDX.eps.forEach(l=>{ for(let i=0;i+1<l.length;i++){ const a=l[i], b=l[i+1]; if(!a.fim) continue;
+    const gap=diffDays(a.fim,b.ini)-1; if(gap<1||gap>maxGap) continue;
+    const dias=[]; for(let k=1;k<=gap;k++) dias.push(addDays(a.fim,k));
+    out.push({k:a.id+'|'+b.id,a,b,gap,dias,fds:dias.every(d=>{ const w=diaSem(d); return w===0||w===6; })}); } });
+  return out.sort((x,y)=>cmpNome(medDe(x.a),medDe(y.a))||(x.a.ini<y.a.ini?-1:1));
+}
+ACT.ponteAbrir=()=>{ PLAN={tipo:'ponte',max:4,sel:null}; abrirModal(renderPonte); };
+CHG.ponteMax=t=>{ PLAN.max=Math.max(1,Math.min(15,Math.floor(+t.value)||4)); PLAN.sel=null; desenharModal(true); };
+CHG.ponteSel=t=>{ t.checked?PLAN.sel.add(t.dataset.k):PLAN.sel.delete(t.dataset.k); desenharModal(true); };
+function renderPonte(){
+  const P=PLAN, L=interrupcoes(P.max);
+  if(!P.sel) P.sel=new Set(L.filter(x=>x.fds).map(x=>x.k));
+  const n=L.filter(x=>P.sel.has(x.k)).length;
+  const linhas=L.map(x=>`<tr><td><input type="checkbox" data-chg="ponteSel" data-k="${x.k}" ${P.sel.has(x.k)?'checked':''} aria-label="Unir"></td>
+    <td class="name">${esc(medDe(x.a).nome)}</td><td>${fmtBR(x.a.ini)} a ${fmtBR(x.a.fim)}</td>
+    <td>${x.dias.map(d=>`${fmtBR(d).slice(0,5)} (${DSEM[diaSem(d)]})`).join(', ')}${x.fds?' <span class="badge b-blue">fim de semana</span>':''}</td>
+    <td>${fmtBR(x.b.ini)} a ${x.b.fim?fmtBR(x.b.fim):'em aberto'}</td></tr>`).join('');
+  return {titulo:'Unir faltas interrompidas',
+    corpo:`<p class="muted small" style="margin-top:0">Pares de faltas do mesmo medicamento separados por poucos dias. Quebras só de sábado/domingo já vêm marcadas; quebras em dias úteis (podem ser feriados ou volta real ao estoque) ficam para você decidir. Ao unir, os dias do intervalo passam a contar como falta.</p>
+      <div class="row" style="margin-bottom:10px"><div class="field" style="max-width:220px"><label for="pxMax">Intervalo máximo (dias)</label><input type="number" id="pxMax" min="1" max="15" value="${P.max}" data-chg="ponteMax"></div></div>
+      ${L.length?`<div class="tbl-wrap"><table class="t"><thead><tr><th></th><th>Medicamento</th><th>Falta 1</th><th>Dias do intervalo</th><th>Falta 2</th></tr></thead><tbody>${linhas}</tbody></table></div>`:'<div class="empty"><b>Nenhuma interrupção encontrada</b>As faltas já estão contínuas.</div>'}`,
+    rodape:`<span class="spacer">${n} ${plural(n,'união selecionada','uniões selecionadas')}</span><button class="btn ghost" data-act="fechar">Cancelar</button><button class="btn" data-act="ponteOk" ${n?'':'disabled'}>Unir selecionadas</button>`};
+}
+ACT.ponteOk=()=>{
+  const sel=PLAN.sel; guardarAnterior(); let n=0; const remover=new Set();
+  IDX.eps.forEach(l=>{ let cur=l[0];
+    for(let i=1;i<l.length;i++){ const nx=l[i];
+      if(sel.has(l[i-1].id+'|'+nx.id)){
+        cur.fim=nx.fim; if(!nx.fim){ cur.lista=nx.lista; if(nx.foraDesde) cur.foraDesde=nx.foraDesde; else delete cur.foraDesde; if(nx.prev) cur.prev=nx.prev; }
+        if(!cur.mi&&nx.mi){ cur.motivo=nx.motivo; cur.mi=true; }
+        remover.add(nx.id); n++;
+      } else cur=nx; } });
+  S.eps=S.eps.filter(e=>!remover.has(e.id));
+  logar('Correção',`${n} ${plural(n,'falta unida','faltas unidas')}`,'interrupções por fim de semana/feriado removidas (contagem em dias corridos)');
+  fecharModal(); commit(); toast(`${n} ${plural(n,'interrupção removida','interrupções removidas')}.`);
 };
 
 /* ---------- backup ---------- */
