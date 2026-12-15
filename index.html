@@ -340,7 +340,9 @@ function sugerir(nome,n=3){
   });
   return out.sort((x,y)=>y.score-x.score).slice(0,n);
 }
-function commit(){ reindex(); salvar(); renderAll(); }
+function marcarAlteracao(){ S.alteradoEm=new Date().toISOString(); }
+const fmtTs=(iso,seg)=>{ if(!iso) return '—'; const t=new Date(iso); return isNaN(t)?'—':`${pad(t.getDate())}/${pad(t.getMonth()+1)}/${t.getFullYear()} às ${pad(t.getHours())}:${pad(t.getMinutes())}${seg?':'+pad(t.getSeconds()):''}`; };
+function commit(){ marcarAlteracao(); reindex(); salvar(); renderAll(); }
 
 /* ---------- consultas ---------- */
 const emFaltaHoje = () => S.eps.filter(e=>!e.fim);
@@ -666,7 +668,7 @@ function renderCSV(){
     <p class="muted small" style="margin-top:0">Arquivo: <b>${esc(P.arquivo)}</b>${c.dataLista?` — lista de <b>${fmtBR(c.dataLista)}</b>`:''}. Itens no arquivo: ${c.itens.length} ·
       <b>Totalmente desabastecido: ${cont('Totalmente desabastecido')}</b> · Sem demanda: ${cont('Sem Demanda')} · Sem falta: ${c.itens.filter(i=>!i.status).length}. Só os “totalmente desabastecidos” entram na planilha diária.</p>
     <div class="row" style="margin:8px 0 4px"><div class="field" style="max-width:190px"><label for="cLanc">Data de lançamento (dia 1 em falta dos novos)</label><input type="date" id="cLanc" value="${P.dataLanc}" data-chg="csvData"></div></div>
-    ${htmlAutoArq(['plan','pdf','cons','ind'],'Ao clicar em “Atualizar faltas”, baixar automaticamente:')}
+    ${htmlAutoArq(['plan','pdf','cons','ind','bk'],'Ao clicar em “Atualizar faltas”, baixar automaticamente:')}
     ${semCad.length?`<h3>Nomes que não constam no cadastro (${semCad.length})</h3><p class="muted small">Vincule ao medicamento certo (o nome do CSV passa a ser reconhecido nas próximas vezes) ou cadastre como novo.</p>
       <div class="tbl-wrap"><table class="t"><thead><tr><th>Nome no CSV</th><th>Vincular a</th></tr></thead><tbody>${linhasSem}</tbody></table></div>`:''}
     <h3>Entram em falta (${novos.length})</h3>
@@ -1043,7 +1045,7 @@ function renderTabelaFaltas(){
 }
 const achaEp=id=>S.eps.find(e=>e.id===id);
 CHG.fMot=t=>{ const e=achaEp(t.dataset.id); e.motivo=t.value; e.mi=true; salvar(); const n=$('#tab-consultas .kpi.warn'); commit(); };
-CHG.fLista=t=>{ const ep=achaEp(t.dataset.id); ep.lista=t.checked; if(t.checked) delete ep.foraDesde; else if(!ep.foraDesde) ep.foraDesde=hoje(); salvar(); const k=$$('#tab-consultas .kpi .v'); if(k[1]) k[1].textContent=emFaltaHoje().filter(e=>e.lista===true).length; };
+CHG.fLista=t=>{ const ep=achaEp(t.dataset.id); ep.lista=t.checked; if(t.checked) delete ep.foraDesde; else if(!ep.foraDesde) ep.foraDesde=hoje(); marcarAlteracao(); salvar(); const k=$$('#tab-consultas .kpi .v'); if(k[1]) k[1].textContent=emFaltaHoje().filter(e=>e.lista===true).length; };
 function msgRg(html,tipo){ $('#rgMsg').innerHTML=html?`<div class="msg ${tipo||'err'}">${html}</div>`:''; }
 PICK_ONSEL.rg=m=>{ $('#rgMed').value=m.nome; msgRg(''); };
 ACT.registrar=()=>{
@@ -1165,7 +1167,7 @@ function cardImport(titulo,desc,what,status,btn,extra){
     <div class="drop" data-what="${what}"><span class="muted small">Arraste o arquivo para cá ou escolha no computador.${extra||''}</span><button class="btn" data-act="pick" data-what="${what}">${btn||'Escolher arquivo'}</button></div></div>`;
 }
 const passo=(n,t,d)=>`<div class="step"><span class="num">${n}</span><div><b>${t}</b>${d}</div></div>`;
-function nomesAuto(){ const a=autoCfg(), L=[]; if(a.plan) L.push('Planilha de Faltas (Excel)'); if(a.pdf) L.push('Planilha de Faltas (PDF)'); if(a.cons) L.push('Consolidado'); if(a.ind) L.push('Indicador'); return L; }
+function nomesAuto(){ const a=autoCfg(), L=[]; if(a.plan) L.push('Planilha de Faltas (Excel)'); if(a.pdf) L.push('Planilha de Faltas (PDF)'); if(a.cons) L.push('Consolidado'); if(a.ind) L.push('Indicador'); if(a.bk) L.push('Backup dos dados'); return L; }
 /* Tela principal do dia a dia */
 function htmlRotina(){
   const H=hoje(), feito=S.csv&&S.csv.dataLanc===H, arqs=nomesAuto();
@@ -1187,6 +1189,23 @@ function htmlRotina(){
       <span class="muted">ou arraste o arquivo para cá</span>
     </div>
     ${temAnterior()?`<p class="muted small" style="margin:10px 0 0">Importou o arquivo errado? <button class="btn sm link" data-act="desfazer">Desfazer a última importação</button></p>`:''}
+  </div>
+  ${htmlPainelBackup()}`;
+}
+/* Dados deste computador + backup: o que garante que outro computador/pessoa continue do ponto certo */
+function htmlPainelBackup(){
+  const pend=backupPendente();
+  return `<div class="card" style="border-color:${pend?'#E9D3A5':'var(--border-soft)'}">
+    <div class="row" style="justify-content:space-between;align-items:center">
+      <div style="flex:1;min-width:260px"><h2 style="margin:0">Dados e backup</h2>
+        <p class="muted small" style="margin:4px 0 0">Os dados ficam só neste computador. Para outra pessoa ou outro computador continuar, use o backup.</p></div>
+      <div class="row" style="gap:8px"><button class="btn ${pend?'':'ghost'}" data-act="bkExportar">Baixar backup agora</button><button class="btn ghost" data-act="bkRestaurar">Restaurar backup</button></div>
+    </div>
+    <div class="status-line" style="margin-bottom:0">
+      <span>Dados deste computador alterados em <b>${fmtTs(S.alteradoEm)}</b></span><span class="muted">·</span>
+      <span>Último backup: <b>${S.ultimoBackup?fmtTs(S.ultimoBackup):'nunca'}</b></span>
+      ${pend?'<span class="badge b-amber">Há alterações sem backup</span>':(S.ultimoBackup?'<span class="badge b-green">✓ Backup em dia</span>':'')}
+    </div>
   </div>`;
 }
 /* Primeiro uso: cadastro vazio */
@@ -1246,8 +1265,14 @@ ACT.ajuda=()=>abrirModal(()=>({titulo:'Como usar o sistema',corpo:`<div class="g
   <dl><dt>Totalmente desabastecido</dt><dd>Status do SIGAF. Só esses itens entram na Planilha de Faltas.</dd>
     <dt>Motivo a confirmar</dt><dd>Falta cujo motivo ainda não foi escolhido (vem do histórico como “Motivos Diversos”).</dd>
     <dt>Fora da planilha diária</dt><dd>Item ainda em falta no sistema, mas que não está mais como totalmente desabastecido no SIGAF. Não conta no Consolidado nem no Indicador.</dd></dl>
-  <h3>Cuidado com os dados</h3>
-  <p class="muted small" style="margin:0">Tudo fica salvo neste navegador, neste computador. Baixe um <b>backup</b> de vez em quando (Configurações → Backup e dados).</p>
+  <h3>Medicamento novo</h3>
+  <p style="margin:0 0 6px">Não precisa cadastrar antes. Quando um medicamento que o sistema não conhece aparece como “Totalmente desabastecido” na lista do SIGAF, a tela de conferência mostra “Nomes que não constam no cadastro”: escolha o medicamento certo (se for só um nome diferente) ou deixe “Cadastrar como novo”. Ele entra no cadastro com o selo “Novo — revisar”. “Adicionar medicamento ao cadastro” (Configurações) só é necessário para registrar à mão a falta de um item que não veio no SIGAF.</p>
+  <h3>Vários computadores ou pessoas</h3>
+  <p style="margin:0 0 6px">Os dados ficam só no navegador de cada computador. O <b>backup</b> é o que leva o trabalho de um computador para o outro.</p>
+  <ol><li><b>Ao terminar</b>: o backup já baixa sozinho depois de “Atualizar faltas”. Salve o arquivo na pasta compartilhada da equipe.</li>
+    <li><b>Ao começar em outro computador</b>: aba 1 → <b>Restaurar backup</b> → escolha o arquivo mais recente da pasta (o nome tem data e hora).</li>
+    <li>Confira a tela de comparação. Se ela avisar que o backup é <b>mais antigo</b>, cancele e procure um mais novo.</li></ol>
+  <p class="muted small" style="margin:0">Regra de ouro: uma pessoa por vez. Nunca trabalhem em dois computadores no mesmo dia sem passar o backup de um para o outro.</p>
 </div>`,rodape:`<button class="btn" data-act="fechar">Entendi</button>`}));
 ACT.desfazer=()=>{ if(confirm('Voltar ao estado anterior à última importação? Alterações feitas depois dela serão perdidas.')) desfazerUltima(); };
 
@@ -1382,11 +1407,11 @@ function itensPlanilha(P){
    ARQUIVOS AUTOMÁTICOS — a lista do SIGAF é a referência: ao aplicar o CSV diário
    (ou ao baixar a Planilha de Faltas), o sistema gera junto o Consolidado e o Indicador.
    --------------------------------------------------------------------- */
-const autoCfg=()=>{ const a=S.param.auto||(S.param.auto={}); ['plan','pdf','cons','ind'].forEach(k=>{ if(typeof a[k]!=='boolean') a[k]=(k!=='pdf'); }); return a; };
+const autoCfg=()=>{ const a=S.param.auto||(S.param.auto={}); ['plan','pdf','cons','ind','bk'].forEach(k=>{ if(typeof a[k]!=='boolean') a[k]=(k!=='pdf'); }); return a; };
 CHG.autoArq=t=>{ autoCfg()[t.dataset.k]=t.checked; salvar(); };
 const espera=ms=>new Promise(r=>setTimeout(r,ms)); // intervalo para o navegador aceitar vários downloads seguidos
 function htmlAutoArq(quais,titulo){
-  const a=autoCfg(), ano=hoje().slice(0,4), nomes={plan:`Planilha de Faltas (Excel)`,pdf:`Planilha de Faltas (PDF, 1 página)`,cons:`Med_em_falta_Consolidado_${ano}`,ind:`Indicador_de_Falta_${ano}`};
+  const a=autoCfg(), ano=hoje().slice(0,4), nomes={bk:`Backup dos dados (.json)`,plan:`Planilha de Faltas (Excel)`,pdf:`Planilha de Faltas (PDF, 1 página)`,cons:`Med_em_falta_Consolidado_${ano}`,ind:`Indicador_de_Falta_${ano}`};
   return `<div class="msg info" style="margin-top:0"><b>${titulo}</b><div class="pill-row" style="margin-top:6px;gap:14px">${quais.map(k=>`<label class="chk"><input type="checkbox" data-chg="autoArq" data-k="${k}" ${a[k]?'checked':''}> ${nomes[k]}</label>`).join('')}</div>
     <span class="muted small">A escolha fica salva para as próximas vezes. Se o navegador perguntar, permita “vários downloads” para este arquivo.</span></div>`;
 }
@@ -1399,13 +1424,15 @@ async function baixarComplementos(){
 }
 /* Chamado logo depois de aplicar o CSV do SIGAF */
 async function gerarAutomaticosCSV(){
-  const a=autoCfg(); if(!a.plan&&!a.pdf&&!a.cons&&!a.ind) return;
+  const a=autoCfg(); if(!a.plan&&!a.pdf&&!a.cons&&!a.ind&&!a.bk) return;
   try{
     const R=itensPlanilha({ord:'nome',off:new Set(),on:new Set()}), feitos=[];
     if(a.plan){ libExcel(); const buf=await gerarPlanilhaXlsx(R.finalP,R.finalS); baixar(buf,nomePlan()+'.xlsx',MIME_XLSX); feitos.push('Planilha de Faltas'); }
     if(a.pdf){ libPDF(); if(feitos.length) await espera(700); baixar(gerarPlanilhaPDF(R.finalP,R.finalS),nomePlan()+'.pdf'); feitos.push('PDF'); }
     if(feitos.length) logar('Exportação automática',nomePlan(),`${feitos.join(' + ')}: ${R.finalP.length} itens + ${R.finalS.length} suspensos`);
-    feitos.push(...await baixarComplementos()); salvar(); renderAll();
+    feitos.push(...await baixarComplementos());
+    if(a.bk){ await espera(700); baixarBackup(); feitos.push('Backup'); }
+    salvar(); renderAll();
     toast('Arquivos gerados: '+feitos.join(', ')+'.');
   }catch(err){ console.error(err); modalMsg('Faltas atualizadas, mas os arquivos não foram gerados',`<p>${esc(err.message||err)}</p><p class="muted small">Os dados foram salvos. Gere os arquivos em Consultas → Exportações.</p>`); }
 }
@@ -1724,8 +1751,8 @@ function renderParam(){
     <p class="lead">Lista fixa de seleção, igual às colunas do Indicador de Falta.</p>
     <div class="pill-row">${MOTIVOS.map(m=>`<span class="badge b-gray">${esc(m.nome)}</span>`).join('')}</div></div>
   <div class="card"><h2>Backup e dados</h2>
-    <p class="lead">Os dados ficam salvos neste navegador. Guarde um backup (.json) para levar a outro computador ou se limpar os dados do navegador.</p>
-    <div class="row"><button class="btn" data-act="bkExportar">Baixar backup</button><button class="btn ghost" data-act="pick" data-what="backup">Restaurar backup</button><button class="btn danger" data-act="bkApagar" style="margin-left:auto">Apagar todos os dados</button></div>
+    <p class="lead">Os dados ficam salvos só neste navegador. O backup (.json) leva os dados para outro computador ou pessoa. Ao terminar: baixe o backup e salve na pasta compartilhada. Ao começar em outro computador: restaure o backup mais recente dessa pasta. Último backup deste computador: <b>${S.ultimoBackup?fmtTs(S.ultimoBackup):'nunca'}</b>.</p>
+    <div class="row"><button class="btn" data-act="bkExportar">Baixar backup</button><button class="btn ghost" data-act="bkRestaurar">Restaurar backup</button><button class="btn danger" data-act="bkApagar" style="margin-left:auto">Apagar todos os dados</button></div>
     ${storageOk?'':'<div class="msg warn">Este navegador não está permitindo salvar automaticamente. Baixe o backup antes de fechar a página.</div>'}</div>`;
   renderMedsParam();
   const addBox=$('#pmAddBox'); if(addBox) addBox.classList.toggle('hidden',!PM.addOpen);
@@ -1736,7 +1763,7 @@ document.addEventListener('keydown',e=>{
   const tag=(e.target.tagName||'').toLowerCase(); if(tag==='input'||tag==='textarea'||tag==='select') return;
   e.preventDefault(); const i=$('#pmBusca'); if(i){ i.focus(); i.select(); }
 });
-CHG.pmTol=t=>{ S.param.tolerancia=Math.max(0,Math.floor(+t.value||0)); salvar(); toast('Tolerância salva.'); };
+CHG.pmTol=t=>{ S.param.tolerancia=Math.max(0,Math.floor(+t.value||0)); marcarAlteracao(); salvar(); toast('Tolerância salva.'); };
 CHG.pmHoje=t=>{ if(t.value&&!validISO(t.value)) return; S.param.hoje=t.value||''; commit(); toast(t.value?'Data manual definida.':'Usando a data do computador.'); };
 ACT.pmHojeLimpar=()=>{ S.param.hoje=''; commit(); };
 CHG.pmDen=t=>{ const v=Math.floor(+t.value); if(v>0) S.param.denom[t.dataset.m]=v; else delete S.param.denom[t.dataset.m]; commit(); toast('Denominador salvo.'); };
@@ -1904,18 +1931,44 @@ ACT.ponteOk=()=>{
 };
 
 /* ---------- backup ---------- */
-ACT.bkExportar=()=>{
-  const h=hoje(); baixar(new Blob([JSON.stringify({app:'controle-faltas',versao:1,exportadoEm:agoraBR(),estado:S})],{type:'application/json'}),`backup_controle_faltas_${h.replace(/-/g,'')}.json`);
-  toast('Backup baixado.');
-};
+/* Backup = cópia completa dos dados. Nome com data e hora, para nunca sobrescrever outro do mesmo dia. */
+function baixarBackup(){
+  if(!S.alteradoEm) marcarAlteracao();
+  const t=new Date(), nome=`backup_controle_faltas_${t.getFullYear()}-${pad(t.getMonth()+1)}-${pad(t.getDate())}_${pad(t.getHours())}h${pad(t.getMinutes())}.json`;
+  S.ultimoBackup=t.toISOString(); S.ultimoBackupAlteracao=S.alteradoEm;
+  const est=JSON.parse(JSON.stringify(S)); est.param.hoje=''; // a data manual é de cada computador
+  baixar(new Blob([JSON.stringify({app:'controle-faltas',versao:1,exportadoEm:agoraBR(),dadosDe:S.alteradoEm,estado:est})],{type:'application/json'}),nome);
+  salvar(); return nome;
+}
+const backupPendente=()=>!!S.alteradoEm && S.ultimoBackupAlteracao!==S.alteradoEm;
+ACT.bkExportar=()=>{ const n=baixarBackup(); renderAll(); toast('Backup baixado: '+n); };
+ACT.bkRestaurar=()=>escolherArquivo('backup');
 async function restaurarBackup(file){
   let o; try{ o=JSON.parse(await file.text()); }catch(e){ throw new Error('O arquivo não é um backup válido (JSON ilegível).'); }
   const est=o&&o.estado; if(!o||o.app!=='controle-faltas'||!est||est.v!==1||!Array.isArray(est.meds)||!Array.isArray(est.eps)) throw new Error('Este arquivo não é um backup deste sistema.');
   PLAN={tipo:'backup',est};
-  abrirModal(()=>({titulo:'Restaurar backup',narrow:true,corpo:`<p style="margin-top:0">Backup de <b>${esc(o.exportadoEm||'data desconhecida')}</b>: ${est.meds.length} medicamentos, ${est.eps.length} faltas.</p><div class="msg warn">Os dados atuais (${S.meds.length} medicamentos, ${S.eps.length} faltas) serão substituídos. É possível desfazer logo depois, na aba “1 · Atualizar o dia”.</div>`,
-    rodape:`<button class="btn ghost" data-act="fechar">Cancelar</button><button class="btn" data-act="bkOk">Restaurar</button>`}));
+  const dB=o.dadosDe||est.alteradoEm||null, dA=S.alteradoEm||null, vazio=!S.meds.length;
+  const csvB=est.csv&&est.csv.dataLanc, csvA=S.csv&&S.csv.dataLanc;
+  const maisAntigo = !vazio && ((dB&&dA&&dB<dA) || (csvB&&csvA&&csvB<csvA));
+  const igual = !vazio && dB && dA && dB===dA;
+  const linha=(rot,d,csv,m,e)=>`<tr><td><b>${rot}</b></td><td>${d?fmtTs(d,true):'—'}</td><td>${csv?fmtBR(csv):'—'}</td><td class="num">${m}</td><td class="num">${e}</td></tr>`;
+  abrirModal(()=>({titulo:'Restaurar backup',narrow:false,corpo:`<p style="margin-top:0">Compare antes de restaurar. Restaurar <b>substitui</b> os dados deste computador pelos do backup.</p>
+    <div class="tbl-wrap"><table class="t"><thead><tr><th></th><th>Última alteração</th><th>Última lista do SIGAF</th><th class="num">Medicamentos</th><th class="num">Faltas</th></tr></thead><tbody>
+      ${linha('Backup escolhido',dB,csvB,est.meds.length,est.eps.length)}
+      ${linha('Este computador',dA,csvA,S.meds.length,S.eps.length)}</tbody></table></div>
+    ${maisAntigo?`<div class="msg err"><b>Atenção: este backup é mais antigo que os dados deste computador.</b> Restaurar vai apagar o que foi feito aqui depois dele. Confira se não existe um backup mais recente.</div>`
+      :igual?`<div class="msg ok">Este computador já está com os mesmos dados do backup. Não precisa restaurar.</div>`
+      :`<div class="msg info">${vazio?'Este computador ainda não tem dados.':'O backup é mais recente que os dados deste computador.'} Pode restaurar.</div>`}
+    <p class="muted small">Se restaurar por engano, use “Desfazer a última importação” na aba 1 · Atualizar o dia.</p>`,
+    rodape:`<button class="btn ghost" data-act="fechar">Cancelar</button><button class="btn ${maisAntigo?'danger':''}" data-act="bkOk">${maisAntigo?'Restaurar mesmo assim':'Restaurar'}</button>`}));
 }
-ACT.bkOk=()=>{ const est=PLAN.est; guardarAnterior(); S=migrar(est); logar('Backup','','dados restaurados'); fecharModal(); commit(); toast('Backup restaurado.'); };
+ACT.bkOk=()=>{
+  const est=PLAN.est, hojeLocal=S.param.hoje||''; guardarAnterior();
+  S=migrar(est); S.param.hoje=hojeLocal; // a data manual continua a deste computador
+  logar('Backup','','dados restaurados');
+  reindex(); S.ultimoBackupAlteracao=S.alteradoEm; salvar(); renderAll(); fecharModal(); ativarAba('dados');
+  toast('Backup restaurado. Este computador está com os dados do backup.');
+};
 ACT.bkApagar=()=>{
   abrirModal(()=>({titulo:'Apagar todos os dados',narrow:true,corpo:`<p style="margin-top:0">Isso remove medicamentos, faltas, importações e parâmetros deste navegador. Baixe um backup antes, se precisar dos dados.</p><p class="muted small">Você poderá desfazer logo depois, na aba “1 · Atualizar o dia”.</p>`,
     rodape:`<button class="btn ghost" data-act="fechar">Cancelar</button><button class="btn ghost" data-act="bkExportar">Baixar backup</button><button class="btn danger" data-act="bkApagarOk">Apagar tudo</button>`}));
