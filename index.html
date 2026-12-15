@@ -289,7 +289,7 @@ function novoEstado(){
 function migrar(o){
   const b=novoEstado(); const s=Object.assign(b,o);
   s.param=Object.assign(b.param,o.param||{}); s.param.denom=s.param.denom||{};
-  s.indImp=s.indImp||{}; s.log=s.log||[];
+  s.indImp=s.indImp||{}; s.log=s.log||[]; s.auditorias=s.auditorias||[];
   /* itens que já estavam fora da planilha diária antes desta versão: param de contar a partir do último CSV aplicado */
   const dlc=s.csv&&s.csv.dataLanc;
   (s.eps||[]).forEach(e=>{ if(!e.fim&&e.lista===false&&e.motivo!==MOTIVO_SUSP&&!e.foraDesde&&dlc) e.foraDesde=dlc; });
@@ -313,7 +313,7 @@ function desfazerUltima(){
   catch(e){ toast('Não foi possível desfazer.'); }
 }
 const nid = p => p + (S.seq++);
-function logar(tipo,arquivo,resumo){ S.log.unshift({ts:agoraBR(),tipo,arquivo:arquivo||'',resumo:resumo||''}); S.log=S.log.slice(0,40); }
+function logar(tipo,arquivo,resumo){ S.log.unshift({ts:agoraBR(),iso:new Date().toISOString(),tipo,arquivo:arquivo||'',resumo:resumo||''}); S.log=S.log.slice(0,80); }
 
 /* ---------- índices ---------- */
 let IDX = {key:new Map(), med:new Map(), eps:new Map()};
@@ -360,10 +360,13 @@ function fimContado(e,H){
   if(!naPlanilhaDiaria(e)&&e.foraDesde&&validISO(e.foraDesde)){ const c=addDays(e.foraDesde,-1); if(c<f) f=c; }
   return f<e.ini?null:f;
 }
+/* Consolidado e Indicador são sempre fechados no dia anterior: o dia corrente nunca entra. */
+const ontem=()=>addDays(hoje(),-1);
+const anoFechado=()=>+ontem().slice(0,4);
 function diasPorMed(ano){
-  const H=hoje(), a0=`${ano}-01-01`, a1=`${ano}-12-31`, res=new Map();
+  const H=ontem(), a0=`${ano}-01-01`, a1=`${ano}-12-31`, res=new Map();
   S.eps.forEach(e=>{
-    const fc=fimContado(e,H); if(!fc) return;
+    let fc=fimContado(e,H); if(!fc) return; if(fc>H) fc=H;
     const ini = e.ini>a0?e.ini:a0; const fim = fc>a1?a1:fc;
     if(ini>fim) return;
     if(!res.has(e.med)) res.set(e.med, Array.from({length:12},()=>new Set()));
@@ -385,18 +388,18 @@ function denomEfetivo(mes){
 }
 /* Contagem diária por motivo (para o Indicador). Dias importados do arquivo "Indicador" prevalecem. */
 function indicadorMes(ano, mi){
-  const H=hoje(), nd=daysInMonth(ano,mi+1), {val:denom}=denomEfetivo(mi+1), rows=[];
+  const H=ontem(), nd=daysInMonth(ano,mi+1), {val:denom}=denomEfetivo(mi+1), rows=[];
   const cont={}; for(let d=1; d<=nd; d++) cont[d]={md:0,ee:0,ds:0,rf:0};
   const m0=isoOf(ano,mi+1,1), m1=isoOf(ano,mi+1,nd);
   S.eps.forEach(e=>{
-    const fc=fimContado(e,H); if(!fc) return;
+    let fc=fimContado(e,H); if(!fc) return; if(fc>H) fc=H;
     const ini=e.ini>m0?e.ini:m0; const fim=fc>m1?m1:fc; if(ini>fim) return;
     const col=(MOTIVOS.find(x=>x.nome===e.motivo)||MOTIVOS[0]).col;
     for(let n=dnum(ini); n<=dnum(fim); n++){ cont[+dfrom(n).slice(8,10)][col]++; }
   });
   for(let d=1; d<=nd; d++){
     const iso=isoOf(ano,mi+1,d); const imp=S.indImp[iso];
-    if(!imp && iso>H){ rows.push({dia:d,iso,vazio:true}); continue; }
+    if(!imp && iso>H){ rows.push({dia:d,iso,vazio:true}); continue; } // de hoje em diante: sem dados
     const v = imp ? {md:imp.md||0,ee:imp.ee||0,ds:imp.ds||0,rf:imp.rf||0} : cont[d];
     const n=v.md+v.ee;
     rows.push({dia:d,iso,md:v.md,ee:v.ee,ds:v.ds,rf:v.rf,n,pct:n*100/denom,origem:imp?'importado':'calculado'});
@@ -423,8 +426,8 @@ function calcularConsulta(medId, prev, comp){
 /* =====================================================================
    INFRA DE INTERFACE — modal, toast, ações
    ===================================================================== */
-let MODAL=null, PLAN=null;
-function abrirModal(fn){ MODAL={render:fn}; desenharModal(false); $('#modalBack').classList.add('on'); }
+let MODAL=null, PLAN=null, AO_FECHAR=null; // AO_FECHAR: chamado se o modal for fechado sem resposta
+function abrirModal(fn){ if(AO_FECHAR){ const f=AO_FECHAR; AO_FECHAR=null; f(); } MODAL={render:fn}; desenharModal(false); $('#modalBack').classList.add('on'); }
 function desenharModal(keep){
   if(!MODAL) return;
   const b0=$('#modal .body'); const st=(keep&&b0)?b0.scrollTop:0;
@@ -433,7 +436,7 @@ function desenharModal(keep){
   $('#modal').innerHTML=`<header><h2>${r.titulo}</h2><button class="x" data-act="fechar" aria-label="Fechar">×</button></header><div class="body">${r.corpo}</div><footer>${r.rodape}</footer>`;
   if(keep){ const b=$('#modal .body'); if(b) b.scrollTop=st; }
 }
-function fecharModal(){ MODAL=null; PLAN=null; $('#modalBack').classList.remove('on'); $('#modal').innerHTML=''; }
+function fecharModal(){ const f=AO_FECHAR; AO_FECHAR=null; MODAL=null; PLAN=null; $('#modalBack').classList.remove('on'); $('#modal').innerHTML=''; if(f) f(); }
 let toastT=null;
 function toast(msg){ const t=$('#toast'); t.textContent=msg; t.classList.add('on'); clearTimeout(toastT); toastT=setTimeout(()=>t.classList.remove('on'),3800); }
 function modalMsg(titulo,html,extraRodape){
@@ -617,6 +620,7 @@ async function iniciarCSV(file){
   if(!S.meds.length){ return modalMsg('Importe o histórico primeiro','<p>Ainda não há medicamentos cadastrados. Comece pela importação do <b>Med_em_falta_Consolidado</b>.</p>'); }
   const totais=[], visto=new Set();
   csv.itens.forEach(i=>{ if(norm(i.status)==='TOTALMENTE DESABASTECIDO' && !visto.has(i.k)){ visto.add(i.k); totais.push(i); } });
+  desmarcarAnuais();
   PLAN={tipo:'csv',arquivo:file.name,csv,totais,dataLanc:hoje(),escolha:{},incluir:{},motivo:{},acaoSai:{},acaoSaiData:{}};
   totais.forEach(t=>{ if(!achaMed(t.nome)){ const s=sugerir(t.nome); PLAN.escolha[t.k]=(s[0]&&s[0].score>=0.75)?s[0].med.id:'__novo'; } });
   abrirModal(renderCSV);
@@ -667,7 +671,7 @@ function renderCSV(){
     corpo:`<div class="steps" style="margin-top:0">${passo(1,'Escolha o motivo','dos itens em “Entram em falta”.')}${passo(2,'Confira quem saiu','O padrão já está certo na maioria das vezes.')}${passo(3,'Clique em “Atualizar faltas”','no fim desta tela.')}</div>
     <p class="muted small" style="margin-top:0">Arquivo: <b>${esc(P.arquivo)}</b>${c.dataLista?` — lista de <b>${fmtBR(c.dataLista)}</b>`:''}. Itens no arquivo: ${c.itens.length} ·
       <b>Totalmente desabastecido: ${cont('Totalmente desabastecido')}</b> · Sem demanda: ${cont('Sem Demanda')} · Sem falta: ${c.itens.filter(i=>!i.status).length}. Só os “totalmente desabastecidos” entram na planilha diária.</p>
-    <div class="row" style="margin:8px 0 4px"><div class="field" style="max-width:190px"><label for="cLanc">Data de lançamento (dia 1 em falta dos novos)</label><input type="date" id="cLanc" value="${P.dataLanc}" data-chg="csvData"></div></div>
+    <div class="row" style="margin:8px 0 4px"><div class="field" style="max-width:190px"><label for="cLanc">Data de lançamento (dia 1 em falta dos novos)</label><input type="date" id="cLanc" value="${P.dataLanc}" data-chg="csvData"></div><div class="field" style="max-width:280px"><label for="cResp">Responsável por esta atualização</label><input type="text" id="cResp" data-inp="csvResp" value="${esc(P.resp!=null?P.resp:respPadrao())}" placeholder="Seu nome"></div></div>
     ${htmlAutoArq(['plan','pdf','cons','ind','bk'],'Ao clicar em “Atualizar faltas”, baixar automaticamente:')}
     ${semCad.length?`<h3>Nomes que não constam no cadastro (${semCad.length})</h3><p class="muted small">Vincule ao medicamento certo (o nome do CSV passa a ser reconhecido nas próximas vezes) ou cadastre como novo.</p>
       <div class="tbl-wrap"><table class="t"><thead><tr><th>Nome no CSV</th><th>Vincular a</th></tr></thead><tbody>${linhasSem}</tbody></table></div>`:''}
@@ -685,6 +689,8 @@ function renderCSV(){
     ${cont2.length?`<details><summary>Ver os ${cont2.length} itens</summary><div class="tbl-wrap"><table class="t"><tbody>${cont2.map(l=>`<tr><td class="name">${esc(medDe(epAberto(l.medId)).nome)}</td><td>desde ${fmtBR(epAberto(l.medId).ini)}</td></tr>`).join('')}</tbody></table></div></details>`:''}`,
     rodape:`<span class="spacer">${pend?`Falta escolher o motivo de ${pend} ${plural(pend,'item')}.`:'Tudo pronto para atualizar.'}</span><button class="btn ghost" data-act="fechar">Cancelar</button><button class="btn" data-act="csvAplicar" ${pend?'disabled':''}>Atualizar faltas</button>`};
 }
+const respPadrao=()=>{ try{ return localStorage.getItem('controleFaltas.resp')||(REDE.cfg&&REDE.cfg.operador)||''; }catch(e){ return ''; } };
+CHG.csvResp=t=>{ if(PLAN&&PLAN.tipo==='csv') PLAN.resp=t.value; };
 CHG.csvData=t=>{ if(validISO(t.value)){ PLAN.dataLanc=t.value; desenharModal(true); } };
 CHG.csvLink=t=>{ PLAN.escolha[t.dataset.k]=t.value; desenharModal(true); };
 CHG.csvInc=t=>{ PLAN.incluir[t.dataset.k]=t.checked; desenharModal(true); };
@@ -698,13 +704,16 @@ ACT.csvMotLote=()=>{
   desenharModal(true); toast(`Motivo aplicado a ${n} ${plural(n,'item')}.`);
 };
 ACT.csvAplicar=()=>{
-  const P=PLAN, dl=P.dataLanc; guardarAnterior();
-  let criados=0, novos=0, enc=0, cont=0, fora=0;
+  const P=PLAN, dl=P.dataLanc, resp=(($('#cResp')||{}).value||'').trim();
+  if(!resp){ toast('Informe o responsável por esta atualização.'); const i=$('#cResp'); if(i){ i.focus(); i.scrollIntoView({block:'center'}); } return; }
+  try{ localStorage.setItem('controleFaltas.resp',resp); }catch(e){}
+  guardarAnterior();
+  let criados=0, novos=0, enc=0, cont=0, fora=0; const dif={novos:[],enc:[],fora:[],criados:[],vinc:[],cont:0};
   P.totais.forEach(t=>{           // 1) resolve/cadastra medicamentos
     let medId=achaMed(t.nome);
     if(!medId){ const e=P.escolha[t.k];
-      if(e&&e!=='__novo'){ medId=e; const m=S.meds.find(x=>x.id===e); (m.alias=m.alias||[]).push(t.nome); }
-      else { medId=nid('m'); S.meds.push({id:medId,nome:t.nome,alias:[],origem:'importado'}); criados++; } }
+      if(e&&e!=='__novo'){ medId=e; const m=S.meds.find(x=>x.id===e); (m.alias=m.alias||[]).push(t.nome); dif.vinc.push({csv:t.nome,med:m.nome}); }
+      else { medId=nid('m'); S.meds.push({id:medId,nome:t.nome,alias:[],origem:'importado'}); criados++; dif.criados.push(t.nome); } }
     t._med=medId; reindex();
   });
   const ids=new Set();
@@ -715,20 +724,21 @@ ACT.csvAplicar=()=>{
     else if(P.incluir[t.k]!==false){
       let ini=dl; const fechados=(IDX.eps.get(medId)||[]).filter(e=>e.fim&&e.fim>=ini);
       if(fechados.length) ini=addDays(fechados.reduce((m,e)=>e.fim>m?e.fim:m,ini),1);
-      S.eps.push({id:nid('e'),med:medId,ini,fim:null,motivo:P.motivo[t.k],mi:true,lista:true,prev:'',iniIncerto:false,origem:'csv'}); novos++;
+      S.eps.push({id:nid('e'),med:medId,ini,fim:null,motivo:P.motivo[t.k],mi:true,lista:true,prev:'',iniIncerto:false,origem:'csv'}); novos++; dif.novos.push({nome:IDX.med.get(medId).nome,ini,motivo:P.motivo[t.k]});
     }
   });
   S.eps.filter(e=>!e.fim&&e.lista===true&&!ids.has(e.med)).forEach(e=>{
     if((P.acaoSai[e.id]||'encerrar')==='encerrar'){
       const custom=P.acaoSaiData[e.id]; const f=(custom&&validISO(custom))?custom:addDays(dl,-1);
-      e.fim=f<e.ini?e.ini:f; enc++;
-    } else { e.lista=false; e.foraDesde=dl; fora++; }
+      e.fim=f<e.ini?e.ini:f; enc++; dif.enc.push({nome:medDe(e).nome,ini:e.ini,fim:e.fim});
+    } else { e.lista=false; e.foraDesde=dl; fora++; dif.fora.push(medDe(e).nome); }
   });
   S.eps.filter(e=>!e.fim&&e.lista==null&&!ids.has(e.med)).forEach(e=>{ e.lista=false; e.foraDesde=dl; });
   S.csv={arquivo:P.arquivo,dataLista:P.csv.dataLista,dataLanc:dl,aplicadoEm:agoraBR(),total:ids.size};
-  logar('Lista diária (CSV)',P.arquivo,`${novos} ${plural(novos,'nova','novas')} · ${enc} ${plural(enc,'encerrada','encerradas')} · ${cont} continuam${criados?` · ${criados} cadastrados`:''}`);
-  fecharModal(); commit(); toast(`Lista atualizada: ${novos} novas, ${enc} encerradas, ${cont} continuam.`);
-  gerarAutomaticosCSV();
+  logar('Lista diária (CSV)',P.arquivo,`${resp}: ${novos} ${plural(novos,'nova','novas')} · ${enc} ${plural(enc,'encerrada','encerradas')} · ${cont} continuam${criados?` · ${criados} cadastrados`:''}`);
+  dif.cont=cont;
+  fecharModal(); commit(); toast(`Lista atualizada: ${novos} novas, ${enc} encerradas, ${cont} continuam. Gerando os arquivos…`);
+  gerarAutomaticosCSV({resp,dif,csv:{...S.csv}});
 };
 
 /* =====================================================================
@@ -1044,8 +1054,8 @@ function renderTabelaFaltas(){
     <p class="muted small" style="margin-bottom:0">${L.length} ${plural(L.length,'registro')}. “Dias” conta do dia de entrada até hoje (falta em aberto) ou até o último dia em falta (encerrada).</p>`;
 }
 const achaEp=id=>S.eps.find(e=>e.id===id);
-CHG.fMot=t=>{ const e=achaEp(t.dataset.id); e.motivo=t.value; e.mi=true; salvar(); const n=$('#tab-consultas .kpi.warn'); commit(); };
-CHG.fLista=t=>{ const ep=achaEp(t.dataset.id); ep.lista=t.checked; if(t.checked) delete ep.foraDesde; else if(!ep.foraDesde) ep.foraDesde=hoje(); marcarAlteracao(); salvar(); const k=$$('#tab-consultas .kpi .v'); if(k[1]) k[1].textContent=emFaltaHoje().filter(e=>e.lista===true).length; };
+CHG.fMot=t=>{ const e=achaEp(t.dataset.id); logar('Motivo alterado',medDe(e).nome,`${e.motivo} → ${t.value}`); e.motivo=t.value; e.mi=true; salvar(); const n=$('#tab-consultas .kpi.warn'); commit(); };
+CHG.fLista=t=>{ const ep=achaEp(t.dataset.id); ep.lista=t.checked; logar('Planilha diária',medDe(ep).nome,t.checked?'incluído na planilha':'retirado da planilha'); if(t.checked) delete ep.foraDesde; else if(!ep.foraDesde) ep.foraDesde=hoje(); marcarAlteracao(); salvar(); const k=$$('#tab-consultas .kpi .v'); if(k[1]) k[1].textContent=emFaltaHoje().filter(e=>e.lista===true).length; };
 function msgRg(html,tipo){ $('#rgMsg').innerHTML=html?`<div class="msg ${tipo||'err'}">${html}</div>`:''; }
 PICK_ONSEL.rg=m=>{ $('#rgMed').value=m.nome; msgRg(''); };
 ACT.registrar=()=>{
@@ -1087,6 +1097,7 @@ ACT.eSalvar=b=>{
   const cf=sobrepoe(e.med,ini,fim,e.id); if(cf) return falha(`Sobrepõe outra falta deste medicamento (${fmtBR(cf.ini)} a ${cf.fim?fmtBR(cf.fim):'em aberto'}).`);
   Object.assign(e,{ini,fim,prev,motivo:$('#eMot').value,mi:true,lista:$('#eLista').checked,iniIncerto:e.iniIncerto&&ini===e.ini,travaIni:$('#eTrava').checked});
   if(e.lista) delete e.foraDesde; else if(!e.foraDesde&&!e.fim) e.foraDesde=hoje();
+  logar('Falta editada',medDe(e).nome,`${fmtBR(e.ini)} a ${e.fim?fmtBR(e.fim):'em aberto'} · ${e.motivo}`);
   fecharModal(); commit(); toast('Registro atualizado.');
 };
 ACT.fEnc=b=>{
@@ -1182,7 +1193,7 @@ function htmlRotina(){
       ${passo(1,'Baixe a lista no SIGAF','O arquivo “medicamentoEmFalta” (.csv).')}
       ${passo(2,'Traga o arquivo para cá','Arraste para a área verde abaixo ou clique no botão.')}
       ${passo(3,'Confira e escolha o motivo','Só dos medicamentos que entraram em falta hoje.')}
-      ${passo(4,'Clique em “Atualizar faltas”',arqs.length?`Baixam sozinhos: ${arqs.join(', ')}.`:'Nenhum arquivo automático marcado.')}
+      ${passo(4,'Clique em “Atualizar faltas”',arqs.length?`${redeConfigurada()?'Salvos nas pastas da rede':'Baixam sozinhos'}: ${arqs.join(', ')}. Depois, confira o relatório.`:'Nenhum arquivo automático marcado.')}
     </div>
     <div class="drop big" data-what="csv">
       <button class="btn" data-act="pick" data-what="csv">Importar a lista do SIGAF (.csv)</button>
@@ -1193,19 +1204,37 @@ function htmlRotina(){
   ${htmlPainelBackup()}`;
 }
 /* Dados deste computador + backup: o que garante que outro computador/pessoa continue do ponto certo */
+function htmlCardRede(){
+  const c=REDE.cfg, ok=redeConfigurada();
+  const linhas=ok?DESTINOS.map(D=>`<tr><td><b>${D.rot}</b><span class="alias">${D.regra}</span></td><td>${esc(caminhoTxt(D.k))}${esc(D.extra)}</td></tr>`).join(''):'';
+  return `<div class="card"><h2>Pastas da rede deste computador</h2>
+    <p class="lead">${FS_OK?'Onde cada arquivo é salvo a cada atualização. A configuração vale só para este computador e navegador.':'Este navegador não permite salvar nas pastas da rede. Use o Google Chrome ou o Microsoft Edge.'}</p>
+    ${ok?`<p class="muted small" style="margin-top:0">Usuário deste computador: <b>${esc(c.operador)}</b> · ${redePronta()?'<span class="badge b-green">✓ Conectadas</span>':'<span class="badge b-amber">Aguardando autorização</span>'}</p>
+      <div class="tbl-wrap"><table class="t"><thead><tr><th>Arquivo</th><th>Pasta</th></tr></thead><tbody>${linhas}</tbody></table></div>`:''}
+    ${FS_OK?`<div class="row" style="margin-top:12px;gap:8px"><button class="btn ${ok?'ghost':''}" data-act="redeConfigurar">${ok?'Alterar as pastas':'Configurar pastas da rede'}</button>${ok&&!redePronta()?'<button class="btn ghost" data-act="redeConectar">Conectar agora</button>':''}</div>`:''}
+  </div>`;
+}
 function htmlPainelBackup(){
   const pend=backupPendente();
+  const bkSess=REDE.sessao.backup;
+  let rede='';
+  if(!FS_OK) rede=`<div class="msg warn" style="margin:10px 0 0">Para salvar direto nas pastas da rede, abra o sistema no <b>Google Chrome</b> ou no <b>Microsoft Edge</b>. Neste navegador, os arquivos vão para a pasta Downloads.</div>`;
+  else if(!redeConfigurada()) rede=`<div class="msg warn" style="margin:10px 0 0">As pastas da rede ainda não foram configuradas neste computador. Os arquivos vão para a pasta Downloads. <button class="btn sm" data-act="redeConfigurar">Configurar pastas da rede</button></div>`;
+  else if(!redePronta()) rede=`<div class="msg warn" style="margin:10px 0 0">O navegador precisa da sua autorização para usar as pastas da rede nesta visita. <button class="btn sm" data-act="redeConectar">Conectar às pastas da rede</button></div>`;
+  else rede=`<div class="status-line" style="margin-bottom:0"><span class="badge b-green">✓ Pastas da rede conectadas</span><span class="muted">Backup em ${esc(caminhoTxt('bk'))}</span>
+      ${bkSess?`<span class="muted">· Ao abrir: ${esc(bkSess.acao)}${bkSess.arquivo?` (${esc(bkSess.arquivo)})`:''}</span>`:''}</div>`;
   return `<div class="card" style="border-color:${pend?'#E9D3A5':'var(--border-soft)'}">
     <div class="row" style="justify-content:space-between;align-items:center">
       <div style="flex:1;min-width:260px"><h2 style="margin:0">Dados e backup</h2>
-        <p class="muted small" style="margin:4px 0 0">Os dados ficam só neste computador. Para outra pessoa ou outro computador continuar, use o backup.</p></div>
-      <div class="row" style="gap:8px"><button class="btn ${pend?'':'ghost'}" data-act="bkExportar">Baixar backup agora</button><button class="btn ghost" data-act="bkRestaurar">Restaurar backup</button></div>
+        <p class="muted small" style="margin:4px 0 0">${redeConfigurada()?'O backup é salvo na rede a cada atualização e conferido sempre que o sistema é aberto.':'Os dados ficam só neste computador. Para outra pessoa ou outro computador continuar, use o backup.'}</p></div>
+      <div class="row" style="gap:8px">${redePronta()?`<button class="btn ghost" data-act="redeVerificar">Conferir backup da rede</button>`:''}<button class="btn ${pend?'':'ghost'}" data-act="bkExportar">${redePronta()?'Salvar backup na rede agora':'Baixar backup agora'}</button><button class="btn ghost" data-act="bkRestaurar">Restaurar de um arquivo</button></div>
     </div>
     <div class="status-line" style="margin-bottom:0">
       <span>Dados deste computador alterados em <b>${fmtTs(S.alteradoEm)}</b></span><span class="muted">·</span>
       <span>Último backup: <b>${S.ultimoBackup?fmtTs(S.ultimoBackup):'nunca'}</b></span>
       ${pend?'<span class="badge b-amber">Há alterações sem backup</span>':(S.ultimoBackup?'<span class="badge b-green">✓ Backup em dia</span>':'')}
     </div>
+    ${rede}
   </div>`;
 }
 /* Primeiro uso: cadastro vazio */
@@ -1238,7 +1267,11 @@ function htmlOutrasImportacoes(){
   </details>`;
 }
 function htmlAtividades(){
-  return `<details class="box"><summary>Histórico de atividades <span class="muted">— o que foi importado e gerado</span></summary>
+  const A=S.auditorias||[];
+  return `<details class="box"><summary>Relatórios de auditoria <span class="muted">— um por atualização (${A.length})</span></summary>
+    ${A.length?`<div class="tbl-wrap"><table class="t"><thead><tr><th>Data e hora</th><th>Responsável</th><th>Arquivos</th><th>Conferência</th><th></th></tr></thead><tbody>${A.map(a=>`<tr><td>${esc(a.ts)}</td><td>${esc(a.resp||'—')}</td><td>${a.arquivos.filter(f=>f.status==='salvo'||f.status==='baixado').length} de ${a.arquivos.length} ${a.modo==='rede'?'na rede':'baixados'}</td><td>${a.confirmacao?(a.confirmacao.ok?'<span class="badge b-green">✓ Conferido</span>':'<span class="badge b-red">Problema</span>'):'<span class="badge b-amber">Não conferido</span>'}</td><td><button class="btn sm ghost" data-act="audVer" data-id="${a.id}">Ver</button></td></tr>`).join('')}</tbody></table></div>`:'<p class="muted">Nenhuma atualização ainda.</p>'}
+  </details>
+  <details class="box"><summary>Histórico de atividades <span class="muted">— o que foi importado e gerado</span></summary>
     ${S.log.length?S.log.slice(0,15).map(l=>`<div class="logline"><time>${esc(l.ts)}</time><div><b>${esc(l.tipo)}</b>${l.arquivo?` — ${esc(l.arquivo)}`:''}<div class="muted small">${esc(l.resumo)}</div></div></div>`).join(''):'<p class="muted">Nada registrado ainda.</p>'}
     ${temAnterior()?`<div style="margin-top:12px"><button class="btn ghost" data-act="desfazer">Desfazer a última importação</button></div>`:''}
   </details>`;
@@ -1259,6 +1292,7 @@ ACT.ajuda=()=>abrirModal(()=>({titulo:'Como usar o sistema',corpo:`<div class="g
     <li><b>Configurações</b>: tolerância da consulta de paciente, denominador do Indicador, cadastro de medicamentos e <b>backup</b>.</li></ul>
   <h3>Como os dias são contados</h3>
   <ul><li>Dias corridos: todos os dias do calendário, inclusive fins de semana e feriados.</li>
+    <li>O <b>Consolidado</b> e o <b>Indicador</b> vão sempre até o <b>dia anterior</b>: o dia corrente nunca entra. Nas opções de baixar, eles vêm desmarcados; marque quando quiser gerá-los.</li>
     <li>A falta começa no dia em que o item aparece na lista do SIGAF e termina no dia anterior à lista em que ele não aparece mais.</li>
     <li>Na Planilha de Faltas, “Dias em falta” = hoje − dia de entrada (igual ao Excel original).</li></ul>
   <h3>Termos</h3>
@@ -1267,6 +1301,12 @@ ACT.ajuda=()=>abrirModal(()=>({titulo:'Como usar o sistema',corpo:`<div class="g
     <dt>Fora da planilha diária</dt><dd>Item ainda em falta no sistema, mas que não está mais como totalmente desabastecido no SIGAF. Não conta no Consolidado nem no Indicador.</dd></dl>
   <h3>Medicamento novo</h3>
   <p style="margin:0 0 6px">Não precisa cadastrar antes. Quando um medicamento que o sistema não conhece aparece como “Totalmente desabastecido” na lista do SIGAF, a tela de conferência mostra “Nomes que não constam no cadastro”: escolha o medicamento certo (se for só um nome diferente) ou deixe “Cadastrar como novo”. Ele entra no cadastro com o selo “Novo — revisar”. “Adicionar medicamento ao cadastro” (Configurações) só é necessário para registrar à mão a falta de um item que não veio no SIGAF.</p>
+  <h3>Pastas da rede</h3>
+  <p style="margin:0 0 6px">Na primeira vez em cada computador, o sistema pede para escolher as unidades <b>DADOSNAF</b> e <b>ARQUIVOSNAF</b>, procura as pastas de destino e pede confirmação de cada uma. Para mudar depois: <b>Configurações → Pastas da rede → Alterar as pastas</b>. A cada visita, o navegador pode pedir para “Permitir acesso”: escolha “Permitir em todas as visitas”.</p>
+  <ul><li>Planilha de Faltas (Excel): DADOSNAF › NAF › Registro de Faltas › [Ano] › [Mês], numerada _1, _2…</li>
+    <li>Planilha de Faltas (PDF): ARQUIVOSNAF › dados › NAF › MEDICAMENTOS_EM_FALTA, numerada _1, _2…</li>
+    <li>Indicador e Consolidado: ARQUIVOSNAF › dados › NAF › Registro de Faltas, um por ano (pede confirmação antes de substituir).</li>
+    <li>Backup e relatório de auditoria: NAF › ALMOXARIFADO › Backup. Ao abrir o sistema, o backup mais recente é conferido e, se for mais novo, importado com sua confirmação.</li></ul>
   <h3>Vários computadores ou pessoas</h3>
   <p style="margin:0 0 6px">Os dados ficam só no navegador de cada computador. O <b>backup</b> é o que leva o trabalho de um computador para o outro.</p>
   <ol><li><b>Ao terminar</b>: o backup já baixa sozinho depois de “Atualizar faltas”. Salve o arquivo na pasta compartilhada da equipe.</li>
@@ -1293,7 +1333,10 @@ async function executar(msg,fn){
   catch(err){ console.error(err); modalMsg('Não foi possível gerar o arquivo',`<p>${esc(err.message||err)}</p>`); }
 }
 const utcDate=iso=>{ const [y,m,d]=iso.split('-').map(Number); return new Date(Date.UTC(y,m-1,d)); };
-const dataHoraArq=()=>{ const t=new Date(); return `${pad(t.getDate())}/${pad(t.getMonth()+1)}/${t.getFullYear()} ${pad(t.getHours())}:${pad(t.getMinutes())}`; };
+/* Momento da atualização no horário local deste computador (data = "hoje" do sistema). */
+const dataHoraArq=()=>{ const t=new Date(), h=hoje(); return `${h.slice(8)}/${h.slice(5,7)}/${h.slice(0,4)} ${pad(t.getHours())}:${pad(t.getMinutes())}`; };
+/* O Excel não tem fuso horário: grava-se a hora local como se fosse UTC, senão a célula mostra 3 horas a mais. */
+const agoraExcel=()=>{ const t=new Date(), [y,m,d]=hoje().split('-').map(Number); return new Date(Date.UTC(y,m-1,d,t.getHours(),t.getMinutes(),t.getSeconds())); };
 const NAVY='FF1F4E79', ROSA='FFFFC7CE', VERM_SUAVE='FFF4B6B0';
 
 function htmlExportacoes(){
@@ -1324,7 +1367,7 @@ function anosDisponiveis(){
   return [...s].filter(Boolean).sort();
 }
 const optAnos=sel=>anosDisponiveis().map(a=>`<option ${a===sel?'selected':''}>${a}</option>`).join('');
-ACT.expCons=()=>{ PLAN={tipo:'expCons',ano:S.ano,semFalta:false}; abrirModal(renderExpCons); };
+ACT.expCons=()=>{ PLAN={tipo:'expCons',ano:anoFechado(),semFalta:false}; abrirModal(renderExpCons); };
 CHG.expAno=t=>{ PLAN.ano=+t.value; desenharModal(false); };
 CHG.expSem=t=>{ PLAN.semFalta=t.checked; desenharModal(true); };
 function linhasConsolidado(ano){
@@ -1341,7 +1384,7 @@ function renderExpCons(){
     <div class="kpis"><div class="kpi"><div class="v">${L.length}</div><div class="l">linhas no arquivo (todo o cadastro, como no original)</div></div>
       <div class="kpi"><div class="v">${com.length}</div><div class="l">medicamentos com falta em ${P.ano}</div></div>
       <div class="kpi"><div class="v">${dias}</div><div class="l">dias-medicamento em falta</div></div></div>
-    ${abertas?`<div class="msg info">Os ${abertas} ${plural(abertas,'item da Planilha de Faltas diária conta','itens da Planilha de Faltas diária contam')} até hoje (${fmtBR(hoje())}), inclusive, em dias corridos.${foraPl?` ${foraPl} ${plural(foraPl,'item em falta fora da planilha diária só conta','itens em falta fora da planilha diária só contam')} até o dia em que saiu da planilha.`:''}</div>`:''}
+    ${abertas?`<div class="msg info">Os ${abertas} ${plural(abertas,'item da Planilha de Faltas diária conta','itens da Planilha de Faltas diária contam')} até ontem (${fmtBR(ontem())}), inclusive, em dias corridos.${foraPl?` ${foraPl} ${plural(foraPl,'item em falta fora da planilha diária só conta','itens em falta fora da planilha diária só contam')} até o dia em que saiu da planilha.`:''}</div>`:''}
     <div class="tbl-wrap" style="max-height:430px"><table class="t"><thead><tr><th>Medicamento</th>${MESES_ABR.map(a=>`<th class="num">${a}</th>`).join('')}<th class="num">Total</th></tr></thead><tbody>
     ${mostrar.map(l=>`<tr><td class="name">${esc(l.m.nome)}</td>${l.tot.map(n=>`<td class="num">${n||''}</td>`).join('')}<td class="num"><b>${l.soma}</b></td></tr>`).join('')}
     <tr><td class="name"><b>Total do mês</b></td>${somaMes.map(n=>`<td class="num"><b>${n}</b></td>`).join('')}<td class="num"><b>${dias}</b></td></tr></tbody></table></div>
@@ -1356,37 +1399,41 @@ async function gerarConsolidado(ano){
   libExcel();
   const wb=new ExcelJS.Workbook(); wb.creator='Controle de faltas de medicamentos'; wb.created=new Date();
   const meds=[...S.meds].sort(cmpNome), dm=diasPorMed(ano), totais=meds.map(()=>Array(12).fill(0));
-  const head=(c)=>{ c.font={bold:true,color:{argb:'FFFFFFFF'}}; c.fill={type:'pattern',pattern:'solid',fgColor:{argb:NAVY}}; c.alignment={horizontal:'center',vertical:'middle'}; };
+  const fino={style:'thin',color:{argb:'FF9AA5B8'}}, bordas={top:fino,left:fino,bottom:fino,right:fino};
+  const head=(c)=>{ c.font={bold:true,color:{argb:'FFFFFFFF'}}; c.fill={type:'pattern',pattern:'solid',fgColor:{argb:NAVY}}; c.alignment={horizontal:'center',vertical:'middle'}; c.border=bordas; };
+  const linhasMin=Math.max(meds.length,1); // uma Tabela do Excel precisa de pelo menos uma linha
+  const setup={orientation:'landscape',fitToPage:true,fitToWidth:1,fitToHeight:0,printTitlesRow:'1:1',printTitlesColumn:'A:A',margins:{left:.3,right:.3,top:.4,bottom:.4,header:.2,footer:.2}};
+  /* Abas de mês: cada uma é uma Tabela do Excel (filtro e linhas alternadas), com linhas em todas as células */
   MESES.forEach((mes,mi)=>{
-    const nd=daysInMonth(ano,mi+1), ws=wb.addWorksheet(mes,{views:[{state:'frozen',xSplit:1,ySplit:1,zoomScale:110}],
-      pageSetup:{orientation:'landscape',fitToPage:true,fitToWidth:1,fitToHeight:0,printTitlesRow:'1:1',printTitlesColumn:'A:A',margins:{left:.3,right:.3,top:.4,bottom:.4,header:.2,footer:.2}}});
-    ws.getColumn(1).width=83; for(let d=1;d<=nd;d++) ws.getColumn(d+1).width=3.9; ws.getColumn(nd+2).width=8;
-    const hr=ws.getRow(1); hr.getCell(1).value='MEDICAMENTO'; for(let d=1;d<=nd;d++) hr.getCell(d+1).value=String(d); hr.getCell(nd+2).value='Total';
-    for(let c=1;c<=nd+2;c++) head(hr.getCell(c));
+    const nd=daysInMonth(ano,mi+1), ws=wb.addWorksheet(mes,{views:[{state:'frozen',xSplit:1,ySplit:1,zoomScale:110,showGridLines:true}],pageSetup:setup});
+    ws.getColumn(1).width=83; for(let d=1;d<=nd;d++) ws.getColumn(d+1).width=4.6; ws.getColumn(nd+2).width=8;
     const cl=ws.getColumn(nd+1).letter;
-    meds.forEach((m,i)=>{
-      const r=ws.getRow(i+2), set=(dm.get(m.id)||[])[mi]; const nc=r.getCell(1); nc.value=m.nome;
-      if(m.nome.length>80){ nc.alignment={wrapText:true,vertical:'middle'}; r.height=Math.ceil(m.nome.length/78)*15; }
-      if(set) set.forEach(d=>{ const c=r.getCell(d+1); c.value=1; c.fill={type:'pattern',pattern:'solid',fgColor:{argb:VERM_SUAVE}}; c.alignment={horizontal:'center'}; });
-      const n=set?set.size:0; totais[i][mi]=n; const c=r.getCell(nd+2); c.value={formula:`SUM(B${i+2}:${cl}${i+2})`,result:n}; c.alignment={horizontal:'center'}; c.font={bold:true};
-    });
-    ws.autoFilter={from:{row:1,column:1},to:{row:meds.length+1,column:nd+2}};
+    const linhas=Array.from({length:linhasMin},(_,i)=>{ const m=meds[i];
+      if(!m) return ['',...Array(nd).fill(null),{formula:`SUM(B2:${cl}2)`,result:0}];
+      const set=(dm.get(m.id)||[])[mi], n=set?set.size:0; totais[i][mi]=n;
+      return [m.nome,...Array.from({length:nd},(_,d)=>set&&set.has(d+1)?1:null),{formula:`SUM(B${i+2}:${cl}${i+2})`,result:n}]; });
+    ws.addTable({name:`Consolidado_${ano}_${pad(mi+1)}`,ref:'A1',headerRow:true,totalsRow:false,style:{theme:'TableStyleLight9',showRowStripes:true},
+      columns:[{name:'MEDICAMENTO',filterButton:true},...Array.from({length:nd},(_,d)=>({name:String(d+1),filterButton:false})),{name:'Total',filterButton:true}],rows:linhas});
+    const hr=ws.getRow(1); for(let c=1;c<=nd+2;c++) head(hr.getCell(c));
+    for(let i=0;i<linhasMin;i++){ const r=ws.getRow(i+2), m=meds[i];
+      for(let c=1;c<=nd+2;c++){ const k=r.getCell(c); k.border=bordas; if(c>1) k.alignment={horizontal:'center',vertical:'middle'}; }
+      if(m&&m.nome.length>80){ r.getCell(1).alignment={wrapText:true,vertical:'middle'}; r.height=Math.ceil(m.nome.length/78)*15; }
+      for(let d=1;d<=nd;d++){ const k=r.getCell(d+1); if(k.value===1) k.fill={type:'pattern',pattern:'solid',fgColor:{argb:VERM_SUAVE}}; }
+      r.getCell(nd+2).font={bold:true}; }
   });
-  const wc=wb.addWorksheet('Consolidado',{views:[{state:'frozen',xSplit:1,ySplit:1}],
-    pageSetup:{orientation:'landscape',fitToPage:true,fitToWidth:1,fitToHeight:0,printTitlesRow:'1:1',printTitlesColumn:'A:A',margins:{left:.3,right:.3,top:.4,bottom:.4,header:.2,footer:.2}}});
-  wc.getColumn(1).width=74; for(let c=2;c<=13;c++) wc.getColumn(c).width=7.5; wc.getColumn(14).width=10;
-  const hc=wc.getRow(1); hc.getCell(1).value='MEDICAMENTO'; MESES_ABR.forEach((a,i)=>hc.getCell(i+2).value=a); hc.getCell(14).value='Total';
-  for(let c=1;c<=14;c++) head(hc.getCell(c));
-  meds.forEach((m,i)=>{
-    const r=wc.getRow(i+2), nc=r.getCell(1); nc.value=m.nome;
-    if(m.nome.length>80){ nc.alignment={wrapText:true,vertical:'middle'}; r.height=Math.ceil(m.nome.length/78)*15; }
-    MESES.forEach((mes,mi)=>{
-      const nd=daysInMonth(ano,mi+1), cl=wb.getWorksheet(mes).getColumn(nd+2).letter;
-      const c=r.getCell(mi+2); c.value={formula:`'${mes}'!${cl}${i+2}`,result:totais[i][mi]}; c.alignment={horizontal:'center'};
-    });
-    const c=r.getCell(14); c.value={formula:`SUM(B${i+2}:M${i+2})`,result:totais[i].reduce((a,b)=>a+b,0)}; c.font={bold:true}; c.alignment={horizontal:'center'};
-  });
-  wc.autoFilter={from:{row:1,column:1},to:{row:meds.length+1,column:14}};
+  /* Aba Consolidado: totais por mês, também como Tabela do Excel */
+  const wc=wb.addWorksheet('Consolidado',{views:[{state:'frozen',xSplit:1,ySplit:1,showGridLines:true}],pageSetup:setup});
+  wc.getColumn(1).width=74; for(let c=2;c<=13;c++) wc.getColumn(c).width=8; wc.getColumn(14).width=10;
+  const linhasC=Array.from({length:linhasMin},(_,i)=>{ const m=meds[i];
+    return [m?m.nome:'',...MESES.map((mes,mi)=>{ const cl=wb.getWorksheet(mes).getColumn(daysInMonth(ano,mi+1)+2).letter; return {formula:`'${mes}'!${cl}${i+2}`,result:m?totais[i][mi]:0}; }),
+      {formula:`SUM(B${i+2}:M${i+2})`,result:m?totais[i].reduce((a,b)=>a+b,0):0}]; });
+  wc.addTable({name:`Consolidado_${ano}`,ref:'A1',headerRow:true,totalsRow:false,style:{theme:'TableStyleLight9',showRowStripes:true},
+    columns:[{name:'MEDICAMENTO',filterButton:true},...MESES_ABR.map(a=>({name:a,filterButton:true})),{name:'Total',filterButton:true}],rows:linhasC});
+  const hc=wc.getRow(1); for(let c=1;c<=14;c++) head(hc.getCell(c));
+  for(let i=0;i<linhasMin;i++){ const r=wc.getRow(i+2), m=meds[i];
+    for(let c=1;c<=14;c++){ const k=r.getCell(c); k.border=bordas; if(c>1) k.alignment={horizontal:'center',vertical:'middle'}; }
+    if(m&&m.nome.length>80){ r.getCell(1).alignment={wrapText:true,vertical:'middle'}; r.height=Math.ceil(m.nome.length/78)*15; }
+    r.getCell(14).font={bold:true}; }
   return wb.xlsx.writeBuffer();
 }
 
@@ -1407,36 +1454,24 @@ function itensPlanilha(P){
    ARQUIVOS AUTOMÁTICOS — a lista do SIGAF é a referência: ao aplicar o CSV diário
    (ou ao baixar a Planilha de Faltas), o sistema gera junto o Consolidado e o Indicador.
    --------------------------------------------------------------------- */
-const autoCfg=()=>{ const a=S.param.auto||(S.param.auto={}); ['plan','pdf','cons','ind','bk'].forEach(k=>{ if(typeof a[k]!=='boolean') a[k]=(k!=='pdf'); }); return a; };
+const autoCfg=()=>{ const a=S.param.auto||(S.param.auto={}); ['plan','pdf','cons','ind','bk'].forEach(k=>{ if(typeof a[k]!=='boolean') a[k]=!['pdf','cons','ind'].includes(k); }); return a; };
+/* Consolidado e Indicador vêm sempre desmarcados quando a tela abre: marque só quando quiser gerá-los. */
+const desmarcarAnuais=()=>{ const a=autoCfg(); a.cons=false; a.ind=false; };
 CHG.autoArq=t=>{ autoCfg()[t.dataset.k]=t.checked; salvar(); };
 const espera=ms=>new Promise(r=>setTimeout(r,ms)); // intervalo para o navegador aceitar vários downloads seguidos
 function htmlAutoArq(quais,titulo){
-  const a=autoCfg(), ano=hoje().slice(0,4), nomes={bk:`Backup dos dados (.json)`,plan:`Planilha de Faltas (Excel)`,pdf:`Planilha de Faltas (PDF, 1 página)`,cons:`Med_em_falta_Consolidado_${ano}`,ind:`Indicador_de_Falta_${ano}`};
+  const a=autoCfg(), ano=anoFechado(), nomes={bk:`Backup dos dados (.json)`,plan:`Planilha de Faltas (Excel)`,pdf:`Planilha de Faltas (PDF, 1 página)`,cons:`Med_em_falta_Consolidado_${ano} (até ${fmtBR(ontem())})`,ind:`Indicador_de_Falta_${ano} (até ${fmtBR(ontem())})`};
   return `<div class="msg info" style="margin-top:0"><b>${titulo}</b><div class="pill-row" style="margin-top:6px;gap:14px">${quais.map(k=>`<label class="chk"><input type="checkbox" data-chg="autoArq" data-k="${k}" ${a[k]?'checked':''}> ${nomes[k]}</label>`).join('')}</div>
-    <span class="muted small">A escolha fica salva para as próximas vezes. Se o navegador perguntar, permita “vários downloads” para este arquivo.</span></div>`;
+    <span class="muted small">${redeConfigurada()?'Os arquivos são salvos nas pastas da rede configuradas e, no fim, aparece o relatório de auditoria para conferir.':'A escolha fica salva para as próximas vezes. Se o navegador perguntar, permita “vários downloads” para este arquivo.'}</span></div>`;
 }
 async function baixarComplementos(){
-  const a=autoCfg(), ano=+hoje().slice(0,4), feitos=[];
+  const a=autoCfg(), ano=anoFechado(), feitos=[];
   if(a.cons){ libExcel(); const buf=await gerarConsolidado(ano); await espera(700); baixar(buf,`Med_em_falta_Consolidado_${ano}.xlsx`,MIME_XLSX); feitos.push('Consolidado'); }
   if(a.ind){ libExcel(); const r=await gerarIndicador(ano); await espera(700); baixar(r.buf,`Indicador_de_Falta_${ano}.xlsx`,MIME_XLSX); feitos.push('Indicador'+(r.graficos?'':' (sem gráficos)')); }
   if(feitos.length) logar('Exportação automática','',feitos.join(' · ')+` ${ano}`);
   return feitos;
 }
-/* Chamado logo depois de aplicar o CSV do SIGAF */
-async function gerarAutomaticosCSV(){
-  const a=autoCfg(); if(!a.plan&&!a.pdf&&!a.cons&&!a.ind&&!a.bk) return;
-  try{
-    const R=itensPlanilha({ord:'nome',off:new Set(),on:new Set()}), feitos=[];
-    if(a.plan){ libExcel(); const buf=await gerarPlanilhaXlsx(R.finalP,R.finalS); baixar(buf,nomePlan()+'.xlsx',MIME_XLSX); feitos.push('Planilha de Faltas'); }
-    if(a.pdf){ libPDF(); if(feitos.length) await espera(700); baixar(gerarPlanilhaPDF(R.finalP,R.finalS),nomePlan()+'.pdf'); feitos.push('PDF'); }
-    if(feitos.length) logar('Exportação automática',nomePlan(),`${feitos.join(' + ')}: ${R.finalP.length} itens + ${R.finalS.length} suspensos`);
-    feitos.push(...await baixarComplementos());
-    if(a.bk){ await espera(700); baixarBackup(); feitos.push('Backup'); }
-    salvar(); renderAll();
-    toast('Arquivos gerados: '+feitos.join(', ')+'.');
-  }catch(err){ console.error(err); modalMsg('Faltas atualizadas, mas os arquivos não foram gerados',`<p>${esc(err.message||err)}</p><p class="muted small">Os dados foram salvos. Gere os arquivos em Consultas → Exportações.</p>`); }
-}
-ACT.expPlan=()=>{ PLAN={tipo:'expPlan',ord:'nome',off:new Set(),on:new Set()}; abrirModal(renderExpPlan); };
+ACT.expPlan=()=>{ desmarcarAnuais(); PLAN={tipo:'expPlan',ord:'nome',off:new Set(),on:new Set()}; abrirModal(renderExpPlan); };
 CHG.plOrd=t=>{ PLAN.ord=t.value; desenharModal(true); };
 CHG.plSel=t=>{ const id=t.dataset.id, g=t.dataset.g; if(g==='f'){ t.checked?PLAN.on.add(id):PLAN.on.delete(id); } else { t.checked?PLAN.off.delete(id):PLAN.off.add(id); } desenharModal(true); };
 const txtPrev=p=>p?fmtBR(p):'Sem Previsão';
@@ -1491,7 +1526,7 @@ async function gerarPlanilhaXlsx(P,Sp){
   ws.getRow(2).height=27;
   const b2=ws.getCell('B2'); b2.value='Atualização'; b2.font={bold:true,size:11,color:{argb:'FFFFFFFF'}}; b2.fill={type:'pattern',pattern:'solid',fgColor:{argb:TEAL_ESCURO}}; b2.alignment={horizontal:'center',vertical:'middle'};
   const c2=ws.getCell('C2'); c2.fill={type:'pattern',pattern:'solid',fgColor:{argb:TEAL_ESCURO}};
-  ws.mergeCells('D2:F2'); const d2=ws.getCell('D2'); d2.value=new Date(); d2.numFmt='dd/mm/yyyy hh:mm'; d2.font={size:12,color:{argb:'FFFFFFFF'}}; d2.fill={type:'pattern',pattern:'solid',fgColor:{argb:TEAL_ESCURO}}; d2.alignment={horizontal:'center',vertical:'middle'};
+  ws.mergeCells('D2:F2'); const d2=ws.getCell('D2'); d2.value=agoraExcel(); d2.numFmt='dd/mm/yyyy hh:mm'; d2.font={size:12,color:{argb:'FFFFFFFF'}}; d2.fill={type:'pattern',pattern:'solid',fgColor:{argb:TEAL_ESCURO}}; d2.alignment={horizontal:'center',vertical:'middle'};
   // Linha 3: cabeçalhos, faixa azul clara
   const heads=['MEDICAMENTO EM FALTA','DIA ENTRADA EM FALTA','HOJE','DIAS EM FALTA','PREVISÃO CHEGADA','MOTIVO'];
   const h3=ws.getRow(3); h3.height=41.25;
@@ -1564,7 +1599,7 @@ function gerarPlanilhaPDF(P,Sp){
 /* ---------------------------------------------------------------------
    3) Indicador de Falta — Excel com gráficos
    --------------------------------------------------------------------- */
-ACT.expInd=()=>{ PLAN={tipo:'expInd',ano:S.ano,mes:Math.min(+hoje().slice(5,7),12)-1}; abrirModal(renderExpInd); };
+ACT.expInd=()=>{ PLAN={tipo:'expInd',ano:anoFechado(),mes:+ontem().slice(5,7)-1}; abrirModal(renderExpInd); };
 CHG.indMes=t=>{ PLAN.mes=+t.value; desenharModal(true); };
 function resumoIndicador(ano){
   return MESES.map((nome,mi)=>{
@@ -1592,7 +1627,7 @@ function renderExpInd(){
     <h3>${MESES[P.mes]} de ${P.ano} — dia a dia</h3>
     ${M.dias?svgBarrasPct(I.rows):'<p class="muted small">Este mês ainda não tem dias com dados.</p>'}
     <div class="tbl-wrap" style="max-height:260px;margin-top:8px"><table class="t"><thead><tr><th class="num">Dia</th><th class="num">Almox (motivos diversos)</th><th class="num">Estoque Estadual</th><th class="num">Disp. suspensa</th><th class="num">Recolhimento</th><th class="num">Nº em falta</th><th class="num">%</th><th>Origem</th></tr></thead><tbody>
-    ${I.rows.map(r=>r.vazio?`<tr class="off"><td class="num">${r.dia}</td><td colspan="7" class="muted">sem dados (data futura)</td></tr>`:`<tr><td class="num">${r.dia}</td><td class="num">${r.md||''}</td><td class="num">${r.ee||''}</td><td class="num">${r.ds||''}</td><td class="num">${r.rf||''}</td><td class="num"><b>${r.n}</b></td><td class="num">${f2(r.pct)}</td><td>${r.origem==='importado'?'<span class="badge b-blue">fechado</span>':'<span class="badge b-gray">calculado</span>'}</td></tr>`).join('')}</tbody></table></div>`,
+    ${I.rows.map(r=>r.vazio?`<tr class="off"><td class="num">${r.dia}</td><td colspan="7" class="muted">sem dados (o dia de hoje e os seguintes não entram)</td></tr>`:`<tr><td class="num">${r.dia}</td><td class="num">${r.md||''}</td><td class="num">${r.ee||''}</td><td class="num">${r.ds||''}</td><td class="num">${r.rf||''}</td><td class="num"><b>${r.n}</b></td><td class="num">${f2(r.pct)}</td><td>${r.origem==='importado'?'<span class="badge b-blue">fechado</span>':'<span class="badge b-gray">calculado</span>'}</td></tr>`).join('')}</tbody></table></div>`,
     rodape:`<span class="spacer">Arquivo: Indicador_de_Falta_${P.ano}.xlsx (12 abas, com gráficos)</span><button class="btn ghost" data-act="fechar">Fechar</button><button class="btn" data-act="expIndOk">Baixar Excel</button>`};
 }
 ACT.indVer=b=>{ PLAN.mes=+b.dataset.mi; desenharModal(true); };
@@ -1604,23 +1639,26 @@ ACT.expIndOk=()=>executar('Gerando o Excel…',async()=>{
 async function gerarIndicador(ano){
   libExcel();
   const wb=new ExcelJS.Workbook(); wb.creator='Controle de faltas de medicamentos'; wb.created=new Date();
-  const info=[], sep={left:{style:'thin',color:{argb:'FFBFBFBF'}},right:{style:'thin',color:{argb:'FFBFBFBF'}}};
+  const info=[], fino={style:'thin',color:{argb:'FF8C9A7A'}}, bordas={top:fino,left:fino,bottom:fino,right:fino};
+  const cabs=['Dia Mês',...MOTIVOS.map(m=>m.cab),'Nº Medicamentos em Falta','Percentual de Falta'];
   MESES.forEach((mes,mi)=>{
     const {rows,denom}=indicadorMes(ano,mi), nd=rows.length;
-    const ws=wb.addWorksheet(mes,{views:[{state:'frozen',ySplit:1,showGridLines:false}],
+    const ws=wb.addWorksheet(mes,{views:[{state:'frozen',ySplit:1,showGridLines:true}],
       pageSetup:{orientation:'landscape',fitToPage:true,fitToWidth:1,fitToHeight:0,printTitlesRow:'1:1',margins:{left:.3,right:.3,top:.4,bottom:.4,header:.2,footer:.2}}});
-    [8.5,17,14,17,14,17.5,15.5].forEach((w,i)=>ws.getColumn(i+1).width=w);
+    [8.5,17,14,20,15,17.5,15.5].forEach((w,i)=>ws.getColumn(i+1).width=w);
+    /* Os dados de cada mês formam uma Tabela do Excel (com filtro e linhas alternadas) */
+    ws.addTable({name:`Indicador_${ano}_${pad(mi+1)}`,ref:'A1',headerRow:true,totalsRow:false,
+      style:{theme:'TableStyleMedium7',showRowStripes:true},
+      columns:cabs.map(n=>({name:n,filterButton:true})),
+      rows:rows.map((r,i)=>[r.dia,
+        r.vazio?null:(r.md||0), r.vazio?null:(r.ee||0), r.vazio||!r.ds?null:r.ds, r.vazio||!r.rf?null:r.rf,
+        {formula:`SUM(B${i+2}:C${i+2})`,result:r.vazio?0:r.n},
+        {formula:`F${i+2}*100/${denom}`,result:r.vazio?0:r.pct}])});
     const h=ws.getRow(1); h.height=60;
-    ['Dia Mês',...MOTIVOS.map(m=>m.cab),'Nº Medicamentos em Falta','Percentual de Falta'].forEach((t,i)=>{
-      const c=h.getCell(i+1); c.value=t; c.alignment={horizontal:'center',vertical:'center',wrapText:true}; c.border=sep; });
-    h.getCell(1).font={bold:false};
-    rows.forEach((r,i)=>{
-      const row=ws.getRow(i+2); row.getCell(1).value=r.dia; row.getCell(1).font={bold:true}; row.getCell(1).alignment={horizontal:'center'};
-      if(!r.vazio){ ['md','ee','ds','rf'].forEach((k,j)=>{ if(r[k]||j<2) row.getCell(j+2).value=r[k]||0; }); }
-      row.getCell(6).value={formula:`SUM(B${i+2}:C${i+2})`,result:r.vazio?0:r.n};
-      row.getCell(7).value={formula:`F${i+2}*100/${denom}`,result:r.vazio?0:r.pct}; row.getCell(7).numFmt='0.00';
-      for(let c=1;c<=7;c++){ row.getCell(c).alignment={horizontal:'center'}; row.getCell(c).border=sep; }
-    });
+    for(let c=1;c<=7;c++){ const k=h.getCell(c); k.alignment={horizontal:'center',vertical:'middle',wrapText:true}; k.font={bold:true,color:{argb:'FFFFFFFF'}}; k.fill={type:'pattern',pattern:'solid',fgColor:{argb:'FF5E8A3A'}}; k.border=bordas; }
+    for(let i=0;i<nd;i++){ const row=ws.getRow(i+2);
+      for(let c=1;c<=7;c++){ const k=row.getCell(c); k.alignment={horizontal:'center',vertical:'middle'}; k.border=bordas; }
+      row.getCell(1).font={bold:true}; row.getCell(7).numFmt='0.00'; }
     info.push({mes,nd});
   });
   let buf=await wb.xlsx.writeBuffer(), graficos=false;
@@ -1657,7 +1695,8 @@ async function injetarGraficos(buf,info){
     const sh=zip.file(shPath); if(!sh) throw new Error('planilha '+n+' não encontrada');
     let x=await sh.async('string');
     if(!/xmlns:r=/.test(x)) x=x.replace('<worksheet ',`<worksheet xmlns:r="${NS_R}" `);
-    x=x.replace('</worksheet>',`<drawing r:id="rIdGraf1"/></worksheet>`); zip.file(shPath,x);
+    { const tag=`<drawing r:id="rIdGraf1"/>`, m=x.match(/<(legacyDrawing|legacyDrawingHF|picture|oleObjects|controls|webPublishItems|tableParts|extLst)[\s>\/]/); x=m?x.slice(0,m.index)+tag+x.slice(m.index):x.replace('</worksheet>',tag+'</worksheet>'); }
+    zip.file(shPath,x);
     const relPath=`xl/worksheets/_rels/sheet${n}.xml.rels`, novo=`<Relationship Id="rIdGraf1" Type="${NS_R}/drawing" Target="../drawings/drawing${n}.xml"/>`;
     const ex=zip.file(relPath);
     if(ex){ const t=await ex.async('string'); zip.file(relPath,t.replace('</Relationships>',novo+'</Relationships>')); }
@@ -1701,6 +1740,7 @@ function renderParam(){
     <div class="row" style="margin-top:12px"><div class="field" style="max-width:150px"><label for="pmDenTodos">Novo valor a partir de</label><input type="number" id="pmDenTodos" min="1" step="1" placeholder="ex.: 235"></div>
       <div class="field" style="max-width:150px"><label for="pmDenMes">Mês</label><select id="pmDenMes">${MESES.map((m,i)=>`<option value="${i+1}">${m}</option>`).join('')}</select></div>
       <button class="btn ghost" data-act="pmDenTodos">Aplicar (repete nos meses seguintes)</button></div></div>
+  ${htmlCardRede()}
   <div class="card"><h2>Contagem de dias corridos</h2>
     <p class="lead">Os dias em falta são contados de forma direta: todos os dias do calendário, sem excluir fins de semana, feriados ou dias sem atualização. Se o histórico foi importado antes desta correção, uma mesma falta pode ter ficado quebrada em vários períodos (ex.: sexta → segunda). Use o botão abaixo para encontrar e unir essas quebras.</p>
     <button class="btn ghost" data-act="ponteAbrir">Procurar faltas interrompidas por fim de semana / feriado</button></div>
@@ -1932,40 +1972,58 @@ ACT.ponteOk=()=>{
 
 /* ---------- backup ---------- */
 /* Backup = cópia completa dos dados. Nome com data e hora, para nunca sobrescrever outro do mesmo dia. */
-function baixarBackup(){
+function montarBackup(){
   if(!S.alteradoEm) marcarAlteracao();
   const t=new Date(), nome=`backup_controle_faltas_${t.getFullYear()}-${pad(t.getMonth()+1)}-${pad(t.getDate())}_${pad(t.getHours())}h${pad(t.getMinutes())}.json`;
   S.ultimoBackup=t.toISOString(); S.ultimoBackupAlteracao=S.alteradoEm;
   const est=JSON.parse(JSON.stringify(S)); est.param.hoje=''; // a data manual é de cada computador
-  baixar(new Blob([JSON.stringify({app:'controle-faltas',versao:1,exportadoEm:agoraBR(),dadosDe:S.alteradoEm,estado:est})],{type:'application/json'}),nome);
-  salvar(); return nome;
+  const blob=new Blob([JSON.stringify({app:'controle-faltas',versao:1,exportadoEm:agoraBR(),por:respPadrao(),dadosDe:S.alteradoEm,estado:est})],{type:'application/json'});
+  salvar(); return {nome,blob};
 }
+function baixarBackup(){ const b=montarBackup(); baixar(b.blob,b.nome); return b.nome; }
 const backupPendente=()=>!!S.alteradoEm && S.ultimoBackupAlteracao!==S.alteradoEm;
-ACT.bkExportar=()=>{ const n=baixarBackup(); renderAll(); toast('Backup baixado: '+n); };
+ACT.bkExportar=async()=>{
+  if(redeConfigurada()&&!redePronta()) await pedirPermissoes('Para salvar o backup na pasta da rede, libere o acesso abaixo.');
+  if(redePronta()){ const b=montarBackup(), r=(await salvarNaRede([{dest:'bk',rot:'Backup dos dados',nome:b.nome,modo:'novo',blob:b.blob}]))[0];
+    logar('Backup',r.nome,r.status==='salvo'?'salvo em '+r.pasta:'falhou: '+r.det); salvar(); renderAll();
+    if(r.status==='salvo') return toast('Backup salvo na rede: '+r.nome);
+    baixar(b.blob,b.nome); return toast('Não foi possível salvar na rede ('+r.det+'). O backup foi para Downloads.'); }
+  const n=baixarBackup(); renderAll(); toast('Backup baixado: '+n);
+};
 ACT.bkRestaurar=()=>escolherArquivo('backup');
 async function restaurarBackup(file){
   let o; try{ o=JSON.parse(await file.text()); }catch(e){ throw new Error('O arquivo não é um backup válido (JSON ilegível).'); }
   const est=o&&o.estado; if(!o||o.app!=='controle-faltas'||!est||est.v!==1||!Array.isArray(est.meds)||!Array.isArray(est.eps)) throw new Error('Este arquivo não é um backup deste sistema.');
-  PLAN={tipo:'backup',est};
+  abrirRestauracao(o,{origem:'arquivo',arquivo:file.name});
+}
+function abrirRestauracao(o,info){
+  const est=o.estado;
   const dB=o.dadosDe||est.alteradoEm||null, dA=S.alteradoEm||null, vazio=!S.meds.length;
   const csvB=est.csv&&est.csv.dataLanc, csvA=S.csv&&S.csv.dataLanc;
   const maisAntigo = !vazio && ((dB&&dA&&dB<dA) || (csvB&&csvA&&csvB<csvA));
   const igual = !vazio && dB && dA && dB===dA;
   const linha=(rot,d,csv,m,e)=>`<tr><td><b>${rot}</b></td><td>${d?fmtTs(d,true):'—'}</td><td>${csv?fmtBR(csv):'—'}</td><td class="num">${m}</td><td class="num">${e}</td></tr>`;
-  abrirModal(()=>({titulo:'Restaurar backup',narrow:false,corpo:`<p style="margin-top:0">Compare antes de restaurar. Restaurar <b>substitui</b> os dados deste computador pelos do backup.</p>
+  const rede=info.origem==='rede';
+  if(rede) REDE.sessao.backup={em:new Date().toISOString(),arquivo:info.arquivo,acao:maisAntigo?'não importado: este computador tem dados mais novos que o backup':'não importado (o usuário cancelou)'};
+  abrirModal(()=>({titulo:rede?'Backup da rede encontrado':'Restaurar backup',narrow:false,corpo:`${rede?`<p style="margin-top:0">Ao abrir, o sistema conferiu a pasta de backup da rede (<b>${esc(caminhoTxt('bk'))}</b>). Backup mais recente: <b>${esc(info.arquivo)}</b>${o.por?`, salvo por ${esc(o.por)}`:''}.</p>`:''}<p style="${rede?'':'margin-top:0'}">Compare antes de ${rede?'importar':'restaurar'}. ${rede?'Importar':'Restaurar'} <b>substitui</b> os dados deste computador pelos do backup.</p>
     <div class="tbl-wrap"><table class="t"><thead><tr><th></th><th>Última alteração</th><th>Última lista do SIGAF</th><th class="num">Medicamentos</th><th class="num">Faltas</th></tr></thead><tbody>
       ${linha('Backup escolhido',dB,csvB,est.meds.length,est.eps.length)}
       ${linha('Este computador',dA,csvA,S.meds.length,S.eps.length)}</tbody></table></div>
     ${maisAntigo?`<div class="msg err"><b>Atenção: este backup é mais antigo que os dados deste computador.</b> Restaurar vai apagar o que foi feito aqui depois dele. Confira se não existe um backup mais recente.</div>`
       :igual?`<div class="msg ok">Este computador já está com os mesmos dados do backup. Não precisa restaurar.</div>`
-      :`<div class="msg info">${vazio?'Este computador ainda não tem dados.':'O backup é mais recente que os dados deste computador.'} Pode restaurar.</div>`}
+      :`<div class="msg info">${vazio?'Este computador ainda não tem dados.':'O backup é mais recente que os dados deste computador.'} Pode ${rede?'importar':'restaurar'}.</div>`}
     <p class="muted small">Se restaurar por engano, use “Desfazer a última importação” na aba 1 · Atualizar o dia.</p>`,
-    rodape:`<button class="btn ghost" data-act="fechar">Cancelar</button><button class="btn ${maisAntigo?'danger':''}" data-act="bkOk">${maisAntigo?'Restaurar mesmo assim':'Restaurar'}</button>`}));
+    rodape:`<button class="btn ghost" data-act="fechar">${rede&&maisAntigo?'Manter os dados deste computador':'Cancelar'}</button><button class="btn ${maisAntigo?'danger':''}" data-act="bkOk">${maisAntigo?(rede?'Importar mesmo assim':'Restaurar mesmo assim'):(rede?'Importar o backup':'Restaurar')}</button>`}));
+  PLAN={tipo:'backup',est,info};
+  if(rede&&maisAntigo) AO_FECHAR=()=>{ renderAll(); if(redePronta()&&backupPendente()) toast('Este computador tem dados mais novos que o backup da rede. Salve um backup novo (painel Dados e backup).'); };
+  else if(rede) AO_FECHAR=()=>renderAll();
 }
 ACT.bkOk=()=>{
-  const est=PLAN.est, hojeLocal=S.param.hoje||''; guardarAnterior();
+  AO_FECHAR=null;
+  const est=PLAN.est, info=PLAN.info||{}, hojeLocal=S.param.hoje||'', antes={meds:S.meds.length,eps:S.eps.length}; guardarAnterior();
   S=migrar(est); S.param.hoje=hojeLocal; // a data manual continua a deste computador
-  logar('Backup','','dados restaurados');
+  logar('Backup',info.arquivo||'',info.origem==='rede'?'importado da pasta da rede ao abrir':'dados restaurados');
+  if(info.origem==='rede') REDE.sessao.backup={em:new Date().toISOString(),arquivo:info.arquivo,acao:'importado',antes,depois:{meds:S.meds.length,eps:S.eps.length}};
   reindex(); S.ultimoBackupAlteracao=S.alteradoEm; salvar(); renderAll(); fecharModal(); ativarAba('dados');
   toast('Backup restaurado. Este computador está com os dados do backup.');
 };
@@ -1975,9 +2033,408 @@ ACT.bkApagar=()=>{
 };
 ACT.bkApagarOk=()=>{ guardarAnterior(); S=novoEstado(); fecharModal(); commit(); ativarAba('dados'); toast('Dados apagados.'); };
 
+/* =====================================================================
+   PASTAS DA REDE — salva os arquivos direto nas pastas da rede (Chrome/Edge).
+   O navegador não pode vasculhar a rede sozinho: o usuário escolhe as unidades
+   (DADOSNAF, ARQUIVOSNAF) uma vez; o sistema procura dentro delas cada pasta de
+   destino e pede confirmação de uma por uma. A configuração fica neste computador.
+   ===================================================================== */
+const FS_OK = typeof window.showDirectoryPicker==='function';
+const DESTINOS=[
+  {k:'plan',  rot:'Planilha de Faltas (Excel)',      raiz:'DADOSNAF',    segs:['NAF','Registro de Faltas'], extra:' › [Ano] › [Mês]', regra:'Numerada a cada atualização: _1, _2, _3…'},
+  {k:'pdf',   rot:'Planilha de Faltas (PDF)',        raiz:'ARQUIVOSNAF', segs:['dados','NAF','MEDICAMENTOS_EM_FALTA'], extra:'', regra:'Numerada a cada atualização: _1, _2, _3…'},
+  {k:'anual', rot:'Indicador de Falta e Consolidado',raiz:'ARQUIVOSNAF', segs:['dados','NAF','Registro de Faltas'], extra:'', regra:'Um arquivo por ano; substitui o anterior só depois de confirmar'},
+  {k:'bk',    rot:'Backup dos dados',                raiz:'',            segs:['NAF','ALMOXARIFADO','Backup'], extra:'', regra:'Um arquivo por atualização; o mais recente é importado ao abrir o sistema'}
+];
+const DEST=k=>DESTINOS.find(d=>d.k===k);
+const escRe=s=>s.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+/* ---- configuração deste computador (IndexedDB guarda o acesso às pastas) ---- */
+function idbOpen(){ return new Promise((res,rej)=>{ const r=indexedDB.open('controleFaltasRede',1); r.onupgradeneeded=()=>r.result.createObjectStore('kv'); r.onsuccess=()=>res(r.result); r.onerror=()=>rej(r.error); }); }
+async function idbGet(k){ const db=await idbOpen(); return new Promise((res,rej)=>{ const q=db.transaction('kv').objectStore('kv').get(k); q.onsuccess=()=>{ res(q.result); db.close(); }; q.onerror=()=>{ rej(q.error); db.close(); }; }); }
+async function idbSet(k,v){ const db=await idbOpen(); return new Promise((res,rej)=>{ const t=db.transaction('kv','readwrite'); t.objectStore('kv').put(v,k); t.oncomplete=()=>{ res(); db.close(); }; t.onerror=()=>{ rej(t.error); db.close(); }; }); }
+const REDE={cfg:null, perm:{}, sessao:{backup:null}};
+const redeConfigurada=()=>!!(FS_OK&&REDE.cfg&&REDE.cfg.concluido);
+function raizesUsadas(){ const s={}; if(REDE.cfg&&REDE.cfg.dest) DESTINOS.forEach(d=>{ const x=REDE.cfg.dest[d.k]; if(x) s[x.raiz]=1; }); return Object.keys(s); }
+const redePronta=()=>redeConfigurada() && raizesUsadas().every(id=>REDE.perm[id]==='granted');
+async function permRaiz(id,pedir){
+  const r=REDE.cfg.raizes[id]; if(!r||!r.h) return 'none'; const o={mode:'readwrite'};
+  let p='prompt'; try{ p=await r.h.queryPermission(o); if(p!=='granted'&&pedir) p=await r.h.requestPermission(o); }catch(e){ p='denied'; }
+  REDE.perm[id]=p; return p;
+}
+const caminhoTxt=(k,cfg)=>{ cfg=cfg||REDE.cfg; const d=cfg.dest[k], r=d&&cfg.raizes[d.raiz]; return r?[r.nome,...d.segs].join(' › '):'—'; };
+const uncDe=(k,extra)=>{ const d=REDE.cfg.dest[k], r=REDE.cfg.raizes[d.raiz]; if(!r||!r.unc) return ''; return [r.unc.replace(/[\\/]+$/,''),...d.segs,...(extra||[])].join('\\'); };
+const hrefPasta=unc=>unc?('file:'+(unc.startsWith('\\\\')?'':'///')+unc.replace(/\\/g,'/')):'';
+async function subdirCI(h,nome){
+  try{ return [nome, await h.getDirectoryHandle(nome)]; }catch(e){}
+  const n=norm(nome); try{ for await (const [k,c] of h.entries()){ if(c.kind==='directory'&&norm(k)===n) return [k,c]; } }catch(e){}
+  return null;
+}
+async function resolverCI(h,segs){ const out=[]; for(const s of segs){ const x=await subdirCI(h,s); if(!x) return null; out.push(x[0]); h=x[1]; } return {h,segs:out}; }
+async function dirDe(k){ const d=REDE.cfg.dest[k], r=REDE.cfg.raizes[d.raiz]; let h=r.h; for(const s of d.segs) h=await h.getDirectoryHandle(s); return h; }
+/* Procura a pasta de destino dentro de uma unidade escolhida: primeiro o caminho esperado, depois uma busca nas subpastas. */
+async function procurarDestino(raiz,D,limite=700){
+  const alvo=[D.raiz,...D.segs].filter(Boolean), ult=norm(alvo.at(-1)), achados=[];
+  if(norm(raiz.h.name)===ult) achados.push([]);
+  for(let i=0;i<alvo.length&&!achados.length;i++){ if(i>0&&norm(raiz.h.name)!==norm(alvo[i-1])&&i!==alvo.length-D.segs.length) continue; const r=await resolverCI(raiz.h,alvo.slice(i)); if(r) achados.push(r.segs); }
+  if(!achados.length){
+    const fila=[[raiz.h,[]]]; let n=0;
+    while(fila.length&&n<limite){ const [h,segs]=fila.shift(); if(segs.length>=5) continue;
+      try{ for await (const [nome,c] of h.entries()){ if(c.kind!=='directory') continue; n++; const s2=[...segs,nome]; if(norm(nome)===ult) achados.push(s2); else fila.push([c,s2]); if(n>=limite) break; } }catch(e){}
+    }
+  }
+  const nota=s=>{ const full=[norm(raiz.h.name),...s.map(norm)]; let k=0; for(let i=1;i<=alvo.length&&i<=full.length;i++){ if(full[full.length-i]===norm(alvo[alvo.length-i])) k++; else break; } return k*10-s.length; };
+  return achados.sort((a,b)=>nota(b)-nota(a)).map(s=>({segs:s,nota:nota(s)}));
+}
+/* ---- perguntas que esperam a resposta do usuário ---- */
+function perguntar({titulo,html,ok='Confirmar',cancelar='Cancelar',campo=null,perigo=false}){
+  return new Promise(res=>{
+    abrirModal(()=>({titulo,narrow:true,corpo:html+(campo?`<div class="field" style="margin-top:10px"><label for="pgCampo">${campo.rot}</label><input type="text" id="pgCampo" value="${esc(campo.valor||'')}"></div>`:''),
+      rodape:`<button class="btn ghost" data-act="pgNao">${cancelar}</button><button class="btn ${perigo?'danger':''}" data-act="pgSim">${ok}</button>`}));
+    AO_FECHAR=()=>res(false); PG_RES=res;
+  });
+}
+let PG_RES=null;
+ACT.pgSim=()=>{ const r=PG_RES, c=$('#pgCampo'), v=c?c.value.trim():true; if(c&&!v) return c.focus(); PG_RES=null; AO_FECHAR=null; fecharModal(); r&&r(v); };
+ACT.pgNao=()=>{ const r=PG_RES; PG_RES=null; AO_FECHAR=null; fecharModal(); r&&r(false); };
+/* ---- permissão de acesso (o navegador pede a cada visita, a menos que o usuário escolha “permitir sempre”) ---- */
+let PERM_RES=null, PERM_TXT='';
+function pedirPermissoes(txt){
+  PERM_TXT=txt||'Para salvar os arquivos e conferir o backup, o sistema precisa de acesso às pastas da rede.';
+  return new Promise(res=>{ abrirModal(renderPerm); PERM_RES=res; AO_FECHAR=()=>{ PERM_RES=null; res(false); }; });
+}
+function renderPerm(){
+  const linhas=raizesUsadas().map(id=>{ const r=REDE.cfg.raizes[id], ok=REDE.perm[id]==='granted';
+    return `<tr><td><b>${esc(r.nome)}</b>${r.unc?`<span class="alias">${esc(r.unc)}</span>`:''}</td><td style="text-align:right">${ok?'<span class="badge b-green">✓ Liberada</span>':`<button class="btn sm" data-act="permPedir" data-id="${id}">Permitir acesso</button>`}</td></tr>`; }).join('');
+  return {titulo:'Conectar às pastas da rede',narrow:true,corpo:`<p style="margin-top:0">${PERM_TXT}</p>
+    <div class="tbl-wrap"><table class="t"><tbody>${linhas}</tbody></table></div>
+    <p class="muted small">Clique em “Permitir acesso” em cada pasta. Se o navegador oferecer “Permitir em todas as visitas”, escolha essa opção para não precisar repetir.</p>`,
+    rodape:`<button class="btn ghost" data-act="permPular">Agora não</button>`};
+}
+ACT.permPedir=async b=>{ await permRaiz(b.dataset.id,true); if(redePronta()){ const r=PERM_RES; PERM_RES=null; AO_FECHAR=null; fecharModal(); renderAll(); r&&r(true); } else desenharModal(true); };
+ACT.permPular=()=>{ const r=PERM_RES; PERM_RES=null; AO_FECHAR=null; fecharModal(); renderAll(); r&&r(false); };
+ACT.redeConectar=async()=>{ const ok=await pedirPermissoes(); if(ok) verificarBackupRede(true); };
+
+/* ---- ASSISTENTE: primeiro uso neste computador, e para alterar depois ---- */
+let WZ=null;
+function abrirAssistente(){
+  const c=REDE.cfg||{};
+  WZ={operador:c.operador||'', raizes:{}, dest:{}, buscando:'', cands:{}};
+  Object.entries(c.raizes||{}).forEach(([id,r])=>WZ.raizes[id]={...r});
+  Object.entries(c.dest||{}).forEach(([k,v])=>WZ.dest[k]={...v});
+  abrirModal(renderAssistente);
+}
+ACT.redeConfigurar=()=>abrirAssistente();
+function renderAssistente(){
+  if(!FS_OK) return {titulo:'Pastas da rede',narrow:true,corpo:`<div class="msg warn" style="margin-top:0">Este navegador não permite salvar direto nas pastas da rede. Abra o sistema no <b>Google Chrome</b> ou no <b>Microsoft Edge</b>.</div><p class="muted small">Enquanto isso, os arquivos continuam indo para a pasta Downloads.</p>`,rodape:`<button class="btn" data-act="fechar">Entendi</button>`};
+  const R=Object.entries(WZ.raizes), temD=R.some(([,r])=>norm(r.nome).includes('DADOSNAF')), temA=R.some(([,r])=>norm(r.nome).includes('ARQUIVOSNAF'));
+  const cfgTmp={raizes:WZ.raizes,dest:WZ.dest};
+  const linhasR=R.map(([id,r])=>`<tr><td class="name"><b>${esc(r.nome)}</b></td>
+    <td><input type="text" data-inp="wzUnc" data-id="${id}" value="${esc(r.unc||'')}" placeholder="Endereço de rede, ex.: \\\\servidor\\${esc(r.nome)}" style="min-width:260px"></td>
+    <td><button class="btn sm link" data-act="wzRaizTirar" data-id="${id}">remover</button></td></tr>`).join('');
+  const linhasD=DESTINOS.map(D=>{ const d=WZ.dest[D.k], cands=WZ.cands[D.k]||[];
+    let sit;
+    if(WZ.buscando===D.k) sit='<span class="muted">Procurando…</span>';
+    else if(d&&d.ok) sit=`<span class="badge b-green">✓ Confirmada</span> <b>${esc(caminhoTxt(D.k,cfgTmp))}</b>${D.extra?`<span class="muted">${esc(D.extra)}</span>`:''}`;
+    else if(d) sit=`<span class="badge b-amber">Confira</span> <b>${esc(caminhoTxt(D.k,cfgTmp))}</b>${D.extra?`<span class="muted">${esc(D.extra)}</span>`:''}
+       ${cands.length>1?`<br><select data-chg="wzCand" data-k="${D.k}" style="margin-top:6px;max-width:460px">${cands.map((c,i)=>`<option value="${i}" ${c.raiz===d.raiz&&c.segs.join('/')===d.segs.join('/')?'selected':''}>${esc([WZ.raizes[c.raiz].nome,...c.segs].join(' › '))}</option>`).join('')}</select>`:''}`;
+    else sit=R.length?'<span class="badge b-red">Não encontrada</span> <span class="muted small">Escolha a pasta diretamente.</span>':'<span class="muted small">Escolha as unidades acima primeiro.</span>';
+    return `<tr><td class="name"><b>${D.rot}</b><span class="alias">Esperado: ${esc([D.raiz||'…',...D.segs].join(' › '))}${esc(D.extra)}</span><span class="alias">${D.regra}</span></td>
+      <td>${sit}</td>
+      <td style="white-space:nowrap">${d&&!d.ok?`<button class="btn sm" data-act="wzOk" data-k="${D.k}">Está certa</button> `:''}<button class="btn sm ghost" data-act="wzDireto" data-k="${D.k}">${d?'Escolher outra':'Escolher a pasta'}</button></td></tr>`; }).join('');
+  const prontos=DESTINOS.every(D=>WZ.dest[D.k]&&WZ.dest[D.k].ok);
+  return {titulo:'Pastas da rede deste computador',corpo:`
+    <p style="margin-top:0">Configure uma vez neste computador. Depois, a cada atualização, os arquivos são salvos direto nestas pastas.</p>
+    <h3>1. Seu nome</h3>
+    <div class="field" style="max-width:320px"><input type="text" data-inp="wzOp" value="${esc(WZ.operador)}" placeholder="Nome de quem usa este computador"></div>
+    <h3>2. Unidades de rede</h3>
+    <p class="muted small" style="margin-top:0">Clique e escolha a unidade (ou a pasta) DADOSNAF e depois a ARQUIVOSNAF. O sistema procura sozinho as pastas de destino dentro delas. O endereço de rede é opcional: serve para o botão “Abrir pasta”.</p>
+    <div class="row" style="margin-bottom:10px;gap:8px">
+      <button class="btn ${temD?'ghost':''}" data-act="wzRaiz" data-nome="DADOSNAF">${temD?'✓ ':''}Escolher DADOSNAF</button>
+      <button class="btn ${temA?'ghost':''}" data-act="wzRaiz" data-nome="ARQUIVOSNAF">${temA?'✓ ':''}Escolher ARQUIVOSNAF</button>
+      <button class="btn ghost" data-act="wzRaiz" data-nome="outra">Outra unidade ou pasta</button>
+      ${R.length?`<button class="btn ghost" data-act="wzProcurar">Procurar de novo</button>`:''}
+    </div>
+    ${R.length?`<div class="tbl-wrap"><table class="t"><tbody>${linhasR}</tbody></table></div>`:''}
+    <h3>3. Confirme cada pasta</h3>
+    <div class="tbl-wrap" style="max-height:none"><table class="t"><thead><tr><th>Arquivo</th><th>Pasta encontrada</th><th></th></tr></thead><tbody>${linhasD}</tbody></table></div>`,
+    rodape:`<span class="spacer">${prontos?(WZ.operador.trim()?'Tudo confirmado.':'Falta informar seu nome.'):'Confirme as 4 pastas para concluir.'}</span>
+      <button class="btn ghost" data-act="wzPular">${REDE.cfg&&REDE.cfg.concluido?'Cancelar':'Agora não'}</button><button class="btn" data-act="wzSalvar" ${prontos?'':'disabled'}>Salvar configuração</button>`};
+}
+CHG.wzOp=t=>{ WZ.operador=t.value; const s=$('#modal footer .spacer'); if(s&&DESTINOS.every(D=>WZ.dest[D.k]&&WZ.dest[D.k].ok)) s.textContent=t.value.trim()?'Tudo confirmado.':'Falta informar seu nome.'; };
+CHG.wzUnc=t=>{ const r=WZ.raizes[t.dataset.id]; if(r) r.unc=t.value.trim(); };
+CHG.wzCand=t=>{ const c=WZ.cands[t.dataset.k][+t.value]; WZ.dest[t.dataset.k]={raiz:c.raiz,segs:c.segs,ok:false}; desenharModal(true); };
+ACT.wzOk=b=>{ WZ.dest[b.dataset.k].ok=true; desenharModal(true); };
+ACT.wzRaizTirar=b=>{ const id=b.dataset.id; delete WZ.raizes[id]; Object.keys(WZ.dest).forEach(k=>{ if(WZ.dest[k].raiz===id) delete WZ.dest[k]; }); desenharModal(true); };
+async function escolherPasta(idPicker){
+  try{ return await window.showDirectoryPicker({id:idPicker,mode:'readwrite'}); }
+  catch(e){ if(e.name!=='AbortError') toast('Não foi possível usar essa pasta: '+e.message); return null; }
+}
+async function raizJaExiste(h){ for(const [id,r] of Object.entries(WZ.raizes)){ try{ if(await r.h.isSameEntry(h)) return id; }catch(e){} } return null; }
+ACT.wzRaiz=async b=>{
+  const h=await escolherPasta('naf-'+b.dataset.nome.toLowerCase()); if(!h) return;
+  if(await raizJaExiste(h)) return toast('Essa pasta já foi escolhida.');
+  WZ.raizes['r'+Date.now()]={h,nome:h.name,unc:''}; desenharModal(true); await wzProcurar();
+};
+ACT.wzProcurar=()=>wzProcurar(true);
+async function wzProcurar(tudo){
+  for(const D of DESTINOS){
+    if(!tudo&&WZ.dest[D.k]&&WZ.dest[D.k].ok) continue;
+    WZ.buscando=D.k; desenharModal(true);
+    const cands=[];
+    const ordem=Object.entries(WZ.raizes).sort(([,a],[,b])=>(D.raiz&&norm(b.nome).includes(norm(D.raiz))?1:0)-(D.raiz&&norm(a.nome).includes(norm(D.raiz))?1:0));
+    for(const [id,r] of ordem){ try{ (await procurarDestino(r,D)).forEach(x=>cands.push({raiz:id,segs:x.segs,nota:x.nota+(D.raiz&&norm(r.nome).includes(norm(D.raiz))?5:0)})); }catch(e){} }
+    cands.sort((a,b)=>b.nota-a.nota); WZ.cands[D.k]=cands.slice(0,8);
+    if(cands.length&&!(WZ.dest[D.k]&&WZ.dest[D.k].ok)) WZ.dest[D.k]={raiz:cands[0].raiz,segs:cands[0].segs,ok:false};
+  }
+  WZ.buscando=''; desenharModal(true);
+}
+ACT.wzDireto=async b=>{
+  const D=DEST(b.dataset.k), h=await escolherPasta('naf-dest-'+D.k); if(!h) return;
+  let id=await raizJaExiste(h); if(!id){ id='d'+Date.now(); WZ.raizes[id]={h,nome:h.name,unc:''}; }
+  WZ.dest[D.k]={raiz:id,segs:[],ok:false}; WZ.cands[D.k]=[];
+  if(norm(h.name)!==norm(D.segs.at(-1))) toast(`Atenção: a pasta escolhida se chama “${h.name}”, e o esperado era “${D.segs.at(-1)}”. Confira antes de confirmar.`);
+  desenharModal(true);
+};
+ACT.wzPular=async()=>{ if(!(REDE.cfg&&REDE.cfg.concluido)){ REDE.cfg={...(REDE.cfg||{}),pulado:true}; try{ await idbSet('cfg',REDE.cfg); }catch(e){} } fecharModal(); renderAll(); };
+ACT.wzSalvar=async()=>{
+  const iOp=$('[data-inp="wzOp"]'); if(iOp) WZ.operador=iOp.value;
+  $$('[data-inp="wzUnc"]').forEach(i=>{ const r=WZ.raizes[i.dataset.id]; if(r) r.unc=i.value.trim(); });
+  if(!WZ.operador.trim()){ toast('Informe seu nome.'); const i=$('[data-inp="wzOp"]'); if(i) i.focus(); return; }
+  const usadas=new Set(Object.values(WZ.dest).map(d=>d.raiz)), raizes={};
+  usadas.forEach(id=>raizes[id]=WZ.raizes[id]);
+  REDE.cfg={operador:WZ.operador.trim(),raizes,dest:WZ.dest,concluido:true,em:new Date().toISOString()};
+  try{ await idbSet('cfg',REDE.cfg); }catch(e){ return modalMsg('Não foi possível guardar a configuração',`<p>${esc(e.message)}</p>`); }
+  for(const id of raizesUsadas()) await permRaiz(id,false);
+  const a=autoCfg(); ['plan','pdf','bk'].forEach(k=>a[k]=true); a.cons=false; a.ind=false; salvar();
+  try{ localStorage.setItem('controleFaltas.resp',REDE.cfg.operador); }catch(e){}
+  logar('Pastas da rede','',`configuradas por ${REDE.cfg.operador}`);
+  fecharModal(); renderAll(); toast('Pastas da rede configuradas.');
+  verificarBackupRede(true);
+};
+
+/* ---- gravação ---- */
+async function gravarArq(dirH,nome,blob){ const fh=await dirH.getFileHandle(nome,{create:true}); const w=await fh.createWritable(); await w.write(blob); await w.close(); }
+async function arqExiste(dirH,nome){ try{ return await (await dirH.getFileHandle(nome)).getFile(); }catch(e){ return null; } }
+async function proximoNumero(dirH,base,ext){ let max=0; const re=new RegExp('^'+escRe(base)+'_(\\d+)\\.'+escRe(ext)+'$','i'); for await (const [n] of dirH.entries()){ const m=n.match(re); if(m) max=Math.max(max,+m[1]); } return max+1; }
+function msgErroArq(e){
+  const n=e&&e.name;
+  if(n==='NoModificationAllowedError'||n==='InvalidStateError') return 'O arquivo está aberto em algum computador (feche o Excel e tente de novo).';
+  if(n==='NotAllowedError'||n==='SecurityError') return 'Sem permissão para gravar nesta pasta.';
+  if(n==='NotFoundError') return 'Pasta não encontrada (foi renomeada ou movida?). Revise em Configurações → Pastas da rede.';
+  return (e&&e.message)||String(e);
+}
+async function achaSubdir(h,teste){ for await (const [n,c] of h.entries()){ if(c.kind==='directory'&&teste(n)) return [n,c]; } return null; }
+function moldeMes(nome){
+  const n=norm(nome), num=nome.trim().match(/^(\d{1,2})(?!\d)/);
+  for(let i=0;i<12;i++){
+    const mn=norm(MESES[i]), idx=n.indexOf(mn);
+    if(idx<0&&!(num&&+num[1]===i+1)) continue;
+    let t=nome;
+    if(idx>=0){ const orig=nome.slice(idx,idx+mn.length), caso=orig===orig.toUpperCase()?'U':(orig[0]===orig[0].toUpperCase()?'C':'L'); t=nome.slice(0,idx)+`{NOME:${caso}}`+nome.slice(idx+mn.length); }
+    if(num) t=t.replace(/^\s*\d{1,2}/,num[1].length===2?'{MM}':'{M}');
+    return {mes:i,tpl:t};
+  }
+  return null;
+}
+const aplicaMolde=(tpl,m)=>tpl.replace(/\{NOME:(U|C|L)\}/,(x,c)=>c==='U'?MESES[m].toUpperCase():c==='L'?MESES[m].toLowerCase():MESES[m]).replace('{MM}',pad(m+1)).replace('{M}',String(m+1));
+async function pastaAnoMes(base){
+  const H=hoje(), ano=H.slice(0,4), m=+H.slice(5,7)-1;
+  let A=await achaSubdir(base,n=>norm(n)===ano);
+  if(!A){ const nome=await perguntar({titulo:'Criar a pasta do ano?',html:`<p style="margin-top:0">Não existe a pasta <b>${ano}</b> em <b>${esc(caminhoTxt('plan'))}</b>.</p>`,ok:'Criar pasta',campo:{rot:'Nome da pasta',valor:ano}}); if(!nome) return null; A=[nome,await base.getDirectoryHandle(nome,{create:true})]; }
+  let M=await achaSubdir(A[1],n=>{ const x=moldeMes(n); return !!x&&x.mes===m; });
+  if(!M){
+    let tpl=null;
+    const olha=async h=>{ for await (const [n,c] of h.entries()){ if(c.kind==='directory'){ const x=moldeMes(n); if(x) return x.tpl; } } return null; };
+    tpl=await olha(A[1]); if(!tpl){ const Ant=await achaSubdir(base,n=>norm(n)===String(+ano-1)); if(Ant) tpl=await olha(Ant[1]); }
+    const nome=await perguntar({titulo:'Criar a pasta do mês?',html:`<p style="margin-top:0">Não existe a pasta de <b>${MESES[m]}</b> em <b>${esc(caminhoTxt('plan'))} › ${esc(A[0])}</b>.</p><p class="muted small">${tpl?'O nome sugerido segue o padrão das pastas de mês que já existem.':'Confira o nome antes de criar.'}</p>`,ok:'Criar pasta',campo:{rot:'Nome da pasta',valor:aplicaMolde(tpl||'{MM} - {NOME:C}',m)}});
+    if(!nome) return null; M=[nome,await A[1].getDirectoryHandle(nome,{create:true})];
+  }
+  return {h:M[1],segs:[A[0],M[0]]};
+}
+/* Salva cada arquivo na sua pasta. modo: 'numerar' (_1, _2…), 'substituir' (pergunta antes), 'novo'. */
+async function salvarNaRede(arqs){
+  const res=[];
+  for(const a of arqs){
+    const r={rot:a.rot,dest:a.dest,nome:a.nome,pasta:'',unc:'',status:'',det:'',blob:a.blob};
+    try{
+      let dir=await dirDe(a.dest), extra=[];
+      if(a.dest==='plan'){ const x=await pastaAnoMes(dir); if(!x){ r.status='não salvo'; r.det='A pasta do mês não foi criada.'; res.push(r); continue; } dir=x.h; extra=x.segs; }
+      r.pasta=caminhoTxt(a.dest)+(extra.length?' › '+extra.join(' › '):''); r.unc=uncDe(a.dest,extra); r.dirH=dir;
+      let nome=a.nome;
+      if(a.modo==='numerar'){ const i=nome.lastIndexOf('.'), base=nome.slice(0,i), ext=nome.slice(i+1); nome=`${base}_${await proximoNumero(dir,base,ext)}.${ext}`; }
+      if(a.modo==='novo'&&await arqExiste(dir,nome)){ const i=nome.lastIndexOf('.'), base=nome.slice(0,i), ext=nome.slice(i+1); let n=2; while(await arqExiste(dir,`${base}_${n}.${ext}`)) n++; nome=`${base}_${n}.${ext}`; }
+      if(a.modo==='substituir'){
+        const f=await arqExiste(dir,nome);
+        if(f){ const quando=fmtTs(new Date(f.lastModified).toISOString());
+          const ok=await perguntar({titulo:'Substituir o arquivo anual?',html:`<p style="margin-top:0">Já existe <b>${esc(nome)}</b> em <b>${esc(r.pasta)}</b>, salvo em ${quando}.</p><p>Substituir pela versão atualizada agora? A versão anterior será apagada.</p>`,ok:'Substituir',cancelar:'Manter a anterior'});
+          if(!ok){ r.nome=nome; r.status='mantido'; r.det=`A versão anterior (de ${quando}) foi mantida, por escolha do usuário.`; res.push(r); continue; }
+          r.det=`Substituiu a versão de ${quando}.`; }
+      }
+      await gravarArq(dir,nome,a.blob); r.nome=nome; r.status='salvo';
+    }catch(e){ console.error(e); r.status='falhou'; r.det=msgErroArq(e); }
+    res.push(r);
+  }
+  return res;
+}
+
+/* ---- backup da rede: conferido e importado ao abrir o sistema ---- */
+async function verificarBackupRede(avisar){
+  if(!redePronta()) return;
+  let melhor=null;
+  try{
+    const dir=await dirDe('bk');
+    for await (const [n,h] of dir.entries()){ if(h.kind==='file'&&/^backup_controle_faltas_.*\.json$/i.test(n)){ const f=await h.getFile(); if(!melhor||f.lastModified>melhor.f.lastModified) melhor={n,f}; } }
+  }catch(e){ REDE.sessao.backup={em:new Date().toISOString(),acao:'falha ao ler a pasta de backup: '+msgErroArq(e)}; renderAll(); return toast('Não foi possível ler a pasta de backup: '+msgErroArq(e)); }
+  if(!melhor){ REDE.sessao.backup={em:new Date().toISOString(),acao:'nenhum backup encontrado na pasta'}; renderAll(); if(avisar) toast('Ainda não há backup na pasta da rede.'); return; }
+  let o; try{ o=JSON.parse(await melhor.f.text()); }catch(e){ o=null; }
+  const est=o&&o.estado;
+  if(!o||o.app!=='controle-faltas'||!est||est.v!==1){ REDE.sessao.backup={em:new Date().toISOString(),arquivo:melhor.n,acao:'arquivo de backup inválido'}; renderAll(); return toast('O backup mais recente da rede não é válido: '+melhor.n); }
+  const dB=o.dadosDe||est.alteradoEm||'', dA=S.alteradoEm||'';
+  if(S.meds.length&&dB&&dA&&dB===dA){ REDE.sessao.backup={em:new Date().toISOString(),arquivo:melhor.n,acao:'conferido: este computador já estava igual ao backup'}; renderAll(); toast('Backup da rede conferido: este computador já está atualizado.'); return; }
+  abrirRestauracao(o,{origem:'rede',arquivo:melhor.n});
+}
+ACT.redeVerificar=()=>verificarBackupRede(true);
+
+/* =====================================================================
+   RELATÓRIO DE AUDITORIA — emitido a cada atualização
+   ===================================================================== */
+function novaAuditoria(ctx){
+  const desde=S.ultimaAuditoria||'';
+  const outras=S.log.filter(l=>l.iso&&l.iso>desde&&!['Lista diária (CSV)','Exportação automática','Exportação'].includes(l.tipo)).map(l=>({ts:l.ts,tipo:l.tipo,arquivo:l.arquivo,resumo:l.resumo}));
+  return {id:'a'+Date.now(),iso:new Date().toISOString(),ts:agoraBR(),resp:ctx.resp||'',computador:(REDE.cfg&&REDE.cfg.operador)||'',
+    modo:redePronta()?'rede':'downloads',csv:ctx.csv||null,dif:ctx.dif||null,backupAoAbrir:REDE.sessao.backup?{...REDE.sessao.backup}:null,
+    outras,arquivos:[],confirmacao:null};
+}
+const BADGE_ST={salvo:'b-green',baixado:'b-blue',mantido:'b-gray','não salvo':'b-amber',falhou:'b-red'};
+function htmlAuditoria(a){
+  const d=a.dif||{novos:[],enc:[],fora:[],criados:[],vinc:[],cont:0};
+  const tab=(cab,linhas)=>linhas.length?`<table class="t"><thead><tr>${cab.map(c=>`<th>${c}</th>`).join('')}</tr></thead><tbody>${linhas.map(l=>`<tr>${l.map(c=>`<td>${c}</td>`).join('')}</tr>`).join('')}</tbody></table>`:'<p class="muted small">Nenhum.</p>';
+  const bk=a.backupAoAbrir;
+  return `<p><b>Data e hora:</b> ${esc(a.ts)} &nbsp;·&nbsp; <b>Responsável:</b> ${esc(a.resp||'—')}${a.computador&&a.computador!==a.resp?` &nbsp;·&nbsp; <b>Computador de:</b> ${esc(a.computador)}`:''} &nbsp;·&nbsp; <b>Destino:</b> ${a.modo==='rede'?'pastas da rede':'pasta Downloads'}</p>
+  <h3>1. Backup ao abrir o sistema</h3>
+  <p>${bk?`${esc(fmtTs(bk.em))}: ${esc(bk.acao)}${bk.arquivo?` — <b>${esc(bk.arquivo)}</b>`:''}${bk.antes?` (antes: ${bk.antes.meds} medicamentos e ${bk.antes.eps} faltas; depois: ${bk.depois.meds} e ${bk.depois.eps})`:''}`:'Não houve conferência do backup da rede nesta sessão.'}</p>
+  <h3>2. Lista do SIGAF aplicada</h3>
+  <p>${a.csv?`Arquivo <b>${esc(a.csv.arquivo)}</b>${a.csv.dataLista?` · lista de ${fmtBR(a.csv.dataLista)}`:''} · data de lançamento ${fmtBR(a.csv.dataLanc)} · ${a.csv.total} totalmente desabastecidos`:'—'}</p>
+  <h3>3. Dados alterados</h3>
+  <p><b>Entraram em falta (${d.novos.length})</b></p>${tab(['Medicamento','Início','Motivo'],d.novos.map(x=>[esc(x.nome),fmtBR(x.ini),esc(x.motivo)]))}
+  <p><b>Faltas encerradas (${d.enc.length})</b></p>${tab(['Medicamento','Em falta desde','Último dia em falta'],d.enc.map(x=>[esc(x.nome),fmtBR(x.ini),fmtBR(x.fim)]))}
+  <p><b>Continuam em falta:</b> ${d.cont}${d.fora.length?` &nbsp;·&nbsp; <b>Saíram da planilha, mas seguem em falta:</b> ${d.fora.map(esc).join(', ')}`:''}</p>
+  ${d.criados.length?`<p><b>Cadastrados como novos:</b> ${d.criados.map(esc).join(', ')}</p>`:''}
+  ${d.vinc.length?`<p><b>Nomes do SIGAF vinculados:</b> ${d.vinc.map(v=>`${esc(v.csv)} → ${esc(v.med)}`).join('; ')}</p>`:''}
+  <p><b>Outras alterações desde a atualização anterior (${a.outras.length})</b></p>${tab(['Quando','O quê','Item','Detalhe'],a.outras.map(l=>[esc(l.ts),esc(l.tipo),esc(l.arquivo),esc(l.resumo)]))}
+  <h3>4. Arquivos exportados</h3>
+  ${tab(['Arquivo','Nome','Pasta','Situação'],a.arquivos.map(f=>[esc(f.rot),`<b>${esc(f.nome)}</b>`,esc(f.pasta||'—'),`<span class="badge ${BADGE_ST[f.status]||'b-gray'}">${esc(f.status)}</span>${f.det?`<br><span class="muted small">${esc(f.det)}</span>`:''}`]))}
+  ${a.confirmacao?`<h3>5. Conferência do usuário</h3><p>${a.confirmacao.ok?'✓ Arquivos conferidos e corretos':'⚠ Problema informado'} — ${esc(fmtTs(a.confirmacao.em))}${a.confirmacao.nota?`: ${esc(a.confirmacao.nota)}`:''}</p>`:''}`;
+}
+function docAuditoria(a){
+  return `<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8"><title>Auditoria ${esc(a.ts)}</title><style>body{font-family:Segoe UI,Arial,sans-serif;color:#2B3324;max-width:900px;margin:24px auto;padding:0 16px;font-size:14px}h1{font-size:20px}h3{font-size:15px;margin:22px 0 6px;border-bottom:1px solid #DCE3CC;padding-bottom:4px}table{border-collapse:collapse;width:100%;font-size:13px;margin:4px 0 10px}th,td{border:1px solid #DCE3CC;padding:5px 8px;text-align:left;vertical-align:top}th{background:#EEF1E6}.badge{padding:1px 8px;border-radius:9px;font-size:11.5px;font-weight:700;background:#EEF1E6}.b-green{background:#E6F2E9;color:#2F6E5C}.b-red{background:#FBEAE7;color:#B3261E}.b-amber{background:#FBF3E3;color:#B9852E}.b-blue{background:#E7F0F6;color:#3E7CA6}.muted{color:#5A6350}.small{font-size:12px}</style></head><body><h1>Relatório de auditoria — Controle de faltas de medicamentos</h1>${htmlAuditoria(a)}</body></html>`;
+}
+async function listarPasta(dirH,destaque,max=8){
+  const hs=[]; for await (const [n,h] of dirH.entries()){ if(h.kind==='file') hs.push([n,h]); }
+  const pref=destaque?destaque.slice(0,14).toLowerCase():'';
+  const alvo=hs.length>60?hs.filter(([n])=>n.toLowerCase().startsWith(pref)):hs;
+  const L=[]; for(const [n,h] of alvo){ try{ const f=await h.getFile(); L.push({n,t:f.lastModified,s:f.size}); }catch(e){} }
+  return {total:hs.length,itens:L.sort((a,b)=>b.t-a.t).slice(0,max)};
+}
+let AUD=null;
+async function abrirAuditoria(a,res){
+  AUD={a,res:res||[],conf:null};
+  abrirModal(renderAuditoria);
+  if(a.modo==='rede'&&res&&res.length){
+    const porPasta=new Map(); res.filter(r=>r.dirH&&r.status!=='falhou').forEach(r=>{ if(!porPasta.has(r.pasta)) porPasta.set(r.pasta,{pasta:r.pasta,unc:r.unc,dirH:r.dirH,novos:[]}); porPasta.get(r.pasta).novos.push(r.nome); });
+    const conf=[]; for(const p of porPasta.values()){ try{ p.lista=await listarPasta(p.dirH,p.novos[0]); }catch(e){ p.erro=msgErroArq(e); } conf.push(p); }
+    if(AUD&&AUD.a===a){ AUD.conf=conf; desenharModal(true); }
+  }
+}
+function renderAuditoria(){
+  const {a,res,conf}=AUD, falhas=res.filter(r=>r.status==='falhou'||r.status==='não salvo');
+  const confHTML=a.modo!=='rede'?'':`<h3>Conferência nas pastas da rede</h3>
+    <p class="muted small" style="margin-top:0">Conteúdo atual de cada pasta, lido agora da rede. O arquivo desta atualização aparece destacado.</p>
+    ${conf?conf.map(p=>`<div class="card" style="padding:12px 16px;margin-bottom:10px;box-shadow:none"><div class="row" style="justify-content:space-between;align-items:center"><b>${esc(p.pasta)}</b>
+      <span>${p.unc?`<a class="btn sm ghost" href="${esc(hrefPasta(p.unc))}" target="_blank" rel="noopener">Abrir pasta</a> <button class="btn sm link" data-act="copiarTxt" data-txt="${esc(p.unc)}">copiar endereço</button>`:'<span class="muted small">Informe o endereço de rede em Configurações para abrir a pasta.</span>'}</span></div>
+      ${p.erro?`<div class="msg err">${esc(p.erro)}</div>`:`<table class="t" style="margin-top:8px"><tbody>${p.lista.itens.map(f=>`<tr class="${p.novos.includes(f.n)?'sel':''}"><td>${p.novos.includes(f.n)?'<b>✓ '+esc(f.n)+'</b>':esc(f.n)}</td><td class="num">${fmtTs(new Date(f.t).toISOString())}</td><td class="num">${Math.max(1,Math.round(f.s/1024))} KB</td></tr>`).join('')}</tbody></table>
+      <p class="muted small" style="margin:4px 0 0">${p.lista.total} ${plural(p.lista.total,'arquivo')} na pasta; mostrando os mais recentes.</p>`}</div>`).join(''):'<p class="muted">Lendo as pastas da rede…</p>'}`;
+  return {titulo:'Relatório de auditoria da atualização',corpo:`
+    ${falhas.length?`<div class="msg err" style="margin-top:0"><b>${falhas.length} ${plural(falhas.length,'arquivo não foi salvo','arquivos não foram salvos')}.</b> Veja o motivo na tabela de arquivos e use “Baixar” para não perder o arquivo.</div>`:''}
+    ${htmlAuditoria(a)}
+    ${res.length?`<div class="row" style="gap:6px;margin:-4px 0 8px">${res.map((r,i)=>`<button class="btn sm ${r.status==='falhou'||r.status==='não salvo'?'':'ghost'}" data-act="audBaixar" data-i="${i}">Baixar ${esc(r.rot)}</button>`).join('')}${FS_OK&&window.showSaveFilePicker?`<span class="muted small" style="align-self:center">ou</span>${res.map((r,i)=>`<button class="btn sm link" data-act="audSalvarComo" data-i="${i}">Salvar ${esc(r.rot)} em outro lugar…</button>`).join('')}`:''}</div>`:''}
+    ${confHTML}`,
+    rodape:a.confirmacao?`<span class="spacer">${a.confirmacao.ok?'✓ Conferido':'Problema registrado'} em ${fmtTs(a.confirmacao.em)}.</span><button class="btn ghost" data-act="audDoc">Baixar relatório</button><button class="btn" data-act="fechar">Fechar</button>`
+      :`<span class="spacer">Confira os arquivos nas pastas e confirme.</span><button class="btn ghost" data-act="audDoc">Baixar relatório</button><button class="btn ghost" data-act="audProblema">Encontrei um problema</button><button class="btn" data-act="audOk">✓ Os arquivos estão corretos</button>`};
+}
+ACT.copiarTxt=b=>{ try{ navigator.clipboard.writeText(b.dataset.txt); toast('Endereço copiado. Cole na barra do Explorador de Arquivos.'); }catch(e){ toast(b.dataset.txt); } };
+ACT.audBaixar=b=>{ const r=AUD.res[+b.dataset.i]; if(r&&r.blob) baixar(r.blob,r.nome); };
+ACT.audSalvarComo=async b=>{ const r=AUD.res[+b.dataset.i]; if(!r||!r.blob) return; try{ const fh=await window.showSaveFilePicker({suggestedName:r.nome,id:'naf-salvar-como'}); const w=await fh.createWritable(); await w.write(r.blob); await w.close(); toast('Cópia salva: '+fh.name); logar('Cópia salva',fh.name,r.rot); salvar(); }catch(e){ if(e.name!=='AbortError') toast(msgErroArq(e)); } };
+ACT.audDoc=()=>{ const a=AUD.a; baixar(new Blob([docAuditoria(a)],{type:'text/html'}),`auditoria_${a.iso.slice(0,16).replace('T','_').replace(':','h')}.html`); };
+async function regravarAuditoria(a){ const r=AUD&&AUD.audArq; if(r&&r.dirH){ try{ await gravarArq(r.dirH,r.nome,new Blob([docAuditoria(a)],{type:'text/html'})); }catch(e){} } }
+function guardarConfirmacao(a){ const x=(S.auditorias||[]).find(y=>y.id===a.id); if(x) x.confirmacao=a.confirmacao; salvar(); }
+ACT.audOk=async()=>{ const a=AUD.a; a.confirmacao={ok:true,em:new Date().toISOString(),por:a.resp}; logar('Auditoria conferida','',`${a.resp||''}: arquivos corretos`); guardarConfirmacao(a); desenharModal(true); await regravarAuditoria(a); toast('Conferência registrada.'); };
+ACT.audProblema=async()=>{
+  const a=AUD.a, keep=AUD;
+  const nota=await perguntar({titulo:'O que está errado?',html:'<p style="margin-top:0">Descreva o problema. Ele fica registrado no relatório.</p>',ok:'Registrar',campo:{rot:'Problema encontrado',valor:''}});
+  AUD=keep; if(nota){ a.confirmacao={ok:false,em:new Date().toISOString(),por:a.resp,nota}; logar('Auditoria: problema','',nota); guardarConfirmacao(a); await regravarAuditoria(a); }
+  abrirModal(renderAuditoria);
+};
+ACT.audVer=b=>{ const a=(S.auditorias||[]).find(x=>x.id===b.dataset.id); if(a) abrirAuditoria(a,[]); };
+
+/* =====================================================================
+   ATUALIZAÇÃO COMPLETA — chamada ao aplicar a lista do SIGAF
+   ===================================================================== */
+async function gerarAutomaticosCSV(ctx){
+  ctx=ctx||{};
+  const a=autoCfg();
+  try{
+    if(redeConfigurada()&&!redePronta()) await pedirPermissoes('Para salvar os arquivos desta atualização nas pastas da rede, libere o acesso abaixo. Se escolher “Agora não”, os arquivos vão para a pasta Downloads.');
+    libExcel(); libPDF();
+    const R=itensPlanilha({ord:'nome',off:new Set(),on:new Set()}), ano=anoFechado(), arqs=[];
+    if(a.plan) arqs.push({dest:'plan',rot:'Planilha de Faltas (Excel)',nome:nomePlan()+'.xlsx',modo:'numerar',blob:new Blob([await gerarPlanilhaXlsx(R.finalP,R.finalS)],{type:MIME_XLSX})});
+    if(a.pdf)  arqs.push({dest:'pdf',rot:'Planilha de Faltas (PDF)',nome:nomePlan()+'.pdf',modo:'numerar',blob:gerarPlanilhaPDF(R.finalP,R.finalS)});
+    if(a.cons) arqs.push({dest:'anual',rot:'Consolidado',nome:`Med_em_falta_Consolidado_${ano}.xlsx`,modo:'substituir',blob:new Blob([await gerarConsolidado(ano)],{type:MIME_XLSX})});
+    if(a.ind){ const r=await gerarIndicador(ano); arqs.push({dest:'anual',rot:'Indicador de Falta',nome:`Indicador_de_Falta_${ano}.xlsx`,modo:'substituir',blob:new Blob([r.buf],{type:MIME_XLSX})}); }
+    const aud=novaAuditoria(ctx), rede=redePronta(); aud.modo=rede?'rede':'downloads';
+    let res=[];
+    if(rede){ toast('Salvando os arquivos nas pastas da rede…'); res=await salvarNaRede(arqs); }
+    else { for(const x of arqs){ if(res.length) await espera(700); baixar(x.blob,x.nome); res.push({rot:x.rot,nome:x.nome,pasta:'Downloads deste computador',status:'baixado',det:'',blob:x.blob}); } }
+    const limpa=r=>({rot:r.rot,nome:r.nome,pasta:r.pasta,status:r.status,det:r.det});
+    aud.arquivos=res.map(limpa);
+    S.ultimaAuditoria=aud.iso;
+    S.auditorias=[aud,...(S.auditorias||[])].slice(0,40);
+    logar('Atualização do dia',ctx.csv?ctx.csv.arquivo:'',`${res.filter(r=>r.status==='salvo'||r.status==='baixado').length} de ${res.length} arquivos ${rede?'salvos na rede':'baixados'} · responsável: ${aud.resp||'—'}`);
+    if(a.bk){
+      const b=montarBackup();
+      if(rede){ const rb=await salvarNaRede([{dest:'bk',rot:'Backup dos dados',nome:b.nome,modo:'novo',blob:b.blob}]); res.push(...rb); }
+      else { await espera(700); baixar(b.blob,b.nome); res.push({rot:'Backup dos dados',nome:b.nome,pasta:'Downloads deste computador',status:'baixado',det:'',blob:b.blob}); }
+      aud.arquivos=res.map(limpa);
+    }
+    if(rede){
+      const nomeAud=`auditoria_${aud.iso.slice(0,10)}_${pad(new Date().getHours())}h${pad(new Date().getMinutes())}.html`;
+      aud.arquivos.push({rot:'Relatório de auditoria',nome:nomeAud,pasta:caminhoTxt('bk'),status:'salvo',det:''});
+      const ra=await salvarNaRede([{dest:'bk',rot:'Relatório de auditoria',nome:nomeAud,modo:'novo',blob:new Blob([docAuditoria(aud)],{type:'text/html'})}]);
+      aud.arquivos[aud.arquivos.length-1]=limpa(ra[0]); res.push(ra[0]);
+      if(ra[0].status!=='salvo') await gravarArq(ra[0].dirH||await dirDe('bk'),nomeAud,new Blob([docAuditoria(aud)],{type:'text/html'})).catch(()=>{});
+    }
+    S.auditorias[0]=aud; salvar(); renderAll();
+    await abrirAuditoria(aud,res);
+    if(rede) AUD.audArq=res.find(r=>r.rot==='Relatório de auditoria');
+  }catch(err){ console.error(err); modalMsg('Faltas atualizadas, mas os arquivos não foram gerados',`<p>${esc(err.message||err)}</p><p class="muted small">Os dados foram salvos. Gere os arquivos em 2 · Faltas e consultas → Gerar arquivos de novo.</p>`); }
+}
+
+/* ---- início: confere a configuração deste computador e o backup da rede ---- */
+async function iniciarRede(){
+  if(!FS_OK) return;
+  try{ REDE.cfg=await idbGet('cfg')||null; }catch(e){ REDE.cfg=null; }
+  if(!REDE.cfg||!REDE.cfg.concluido){ renderAll(); if(!(REDE.cfg&&REDE.cfg.pulado)) abrirAssistente(); return; }
+  for(const id of raizesUsadas()) await permRaiz(id,false);
+  renderAll();
+  if(redePronta()) return verificarBackupRede(false);
+  const ok=await pedirPermissoes('Ao abrir o sistema, ele confere o backup mais recente da pasta da rede e importa se for mais novo. Libere o acesso às pastas abaixo.');
+  if(ok) verificarBackupRede(false);
+}
+
 /* ---------- início ---------- */
 function init(){
   reindex(); renderAll(); ativarAba('dados'); salvar();
+  iniciarRede();
   window.addEventListener('beforeunload',()=>{ try{ salvar(); }catch(e){} });
 }
 init();
