@@ -152,6 +152,34 @@ table.t tr.off td{opacity:.45}
 table.t tr.sel td{background:var(--green-bg)}
 details>summary+*{margin-top:8px}
 .field textarea{border:1.5px solid var(--border);background:#fff;border-radius:var(--radius-sm);padding:8px 10px;font-family:inherit}
+/* ---------- layout simplificado: rotina do dia ---------- */
+.hero{background:#fff;border:1.5px solid var(--sage-dark);border-radius:var(--radius-lg);padding:22px 24px;box-shadow:var(--shadow);margin-bottom:18px}
+.hero h2{font-family:var(--serif);font-size:22px;margin:0}
+.hero .lead{margin:4px 0 0;color:var(--ink-soft);font-size:14px}
+.status-line{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:14px 0 4px;font-size:13.5px}
+.steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px;margin:16px 0}
+.step{display:flex;gap:10px;align-items:flex-start;background:var(--surface);border:1px solid var(--border-soft);border-radius:var(--radius-md);padding:12px 14px;font-size:13px;color:var(--ink-soft);line-height:1.4}
+.step .num{flex-shrink:0;width:26px;height:26px;border-radius:50%;background:var(--sage-dark);color:#fff;font-weight:700;font-size:13px;display:flex;align-items:center;justify-content:center}
+.step b{display:block;color:var(--ink);font-size:13.5px;margin-bottom:2px}
+.drop.big{padding:28px 16px;flex-direction:column;justify-content:center;text-align:center;gap:10px;background:var(--green-bg);border-color:var(--sage-dark)}
+.drop.big .btn{font-size:15px;padding:12px 26px}
+.drop.big .muted{font-size:13px}
+details.box{background:#fff;border:1px solid var(--border-soft);border-radius:var(--radius-lg);padding:14px 22px;margin-bottom:14px;box-shadow:var(--shadow)}
+details.box>summary{font-family:var(--serif);font-size:17px;color:var(--ink);font-weight:700;list-style:none;display:flex;align-items:baseline;gap:8px}
+details.box>summary::-webkit-details-marker{display:none}
+details.box>summary::before{content:'▸';color:var(--sage-dark);font-size:15px;transition:transform .15s;display:inline-block}
+details.box[open]>summary::before{transform:rotate(90deg)}
+.modal .body h3{margin:20px 0 8px;font-size:15px}
+details.box>summary .muted{font-family:var(--sans);font-size:12.5px;font-weight:400;margin-left:6px}
+details.box[open]>summary{margin-bottom:12px}
+details.box .card{box-shadow:none;margin-bottom:12px}
+.help-btn{background:#fff;color:var(--sage-deep);border:0;border-radius:999px;padding:6px 14px;font-weight:700;font-size:12.5px;cursor:pointer}
+.help-btn:hover{background:var(--surface-2)}
+.guide h3{font-family:var(--serif);font-size:16px;margin:18px 0 6px}
+.guide h3:first-child{margin-top:0}
+.guide ol,.guide ul{margin:4px 0 8px;padding-left:20px}.guide li{margin:3px 0}
+.guide dt{font-weight:700;margin-top:8px}.guide dd{margin:2px 0 0 0;color:var(--ink-soft)}
+.intro{color:var(--ink-soft);font-size:13.5px;margin:0 0 14px;max-width:80ch}
 @media (max-width:720px){main{padding:16px 12px 50px}.top-inner{padding:16px 14px 0}.tabs{padding:0 12px}.card{padding:16px}.kpis,.calc{grid-template-columns:1fr 1fr}.tbl-wrap{max-height:70vh!important}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
@@ -163,15 +191,15 @@ details>summary+*{margin-top:8px}
       <div class="mark" aria-hidden="true">Rx</div>
       <div>
         <h1 class="title">Controle de faltas de medicamentos</h1>
-        <p class="subtitle">Histórico mensal, planilha diária, indicador e consulta de paciente</p>
+        <p class="subtitle">Importe a lista de faltas do SIGAF uma vez por dia: o sistema gera a Planilha de Faltas, o Consolidado e o Indicador</p>
       </div>
     </div>
-    <div class="top-meta"><span class="chip" id="chipHoje"></span><span class="chip" id="chipSave"></span></div>
+    <div class="top-meta"><span class="chip" id="chipHoje"></span><span class="chip" id="chipSave"></span><button class="help-btn" data-act="ajuda">? Como usar</button></div>
   </div>
   <nav class="tabs" role="tablist" aria-label="Seções do sistema">
-    <button class="tab-btn" role="tab" data-tab="dados" id="tb-dados">Dados</button>
-    <button class="tab-btn" role="tab" data-tab="consultas" id="tb-consultas">Consultas<span class="n" id="nFaltas">0</span></button>
-    <button class="tab-btn" role="tab" data-tab="param" id="tb-param">Parametrização</button>
+    <button class="tab-btn" role="tab" data-tab="dados" id="tb-dados">1 · Atualizar o dia</button>
+    <button class="tab-btn" role="tab" data-tab="consultas" id="tb-consultas">2 · Faltas e consultas<span class="n" id="nFaltas">0</span></button>
+    <button class="tab-btn" role="tab" data-tab="param" id="tb-param">Configurações</button>
   </nav>
 </header>
 <main>
@@ -545,8 +573,8 @@ function renderHist(){
       <div class="kpi"><div class="v">${abertos}</div><div class="l">em falta na última data (${fmtBR(R.ultimoISO)})</div></div>
       <div class="kpi"><div class="v">${R.dm}</div><div class="l">dias-medicamento em falta (dias corridos)</div></div></div>
     ${R.pontes?`<div class="msg info"><b>${R.pontes}</b> ${plural(R.pontes,'interrupção','interrupções')} causada${R.pontes>1?'s':''} só por dias sem preenchimento na planilha (fins de semana, feriados) ${R.pontes>1?'foram ignoradas':'foi ignorada'}: a falta segue contínua e esses dias entram na contagem.</div>`:''}
-    ${incertos?`<div class="msg info"><b>${incertos}</b> ${plural(incertos,'falta começa','faltas começam')} em 01/01/${P.ano}, o primeiro dia da planilha — a data real de início pode ser anterior. Depois você pode corrigir em <i>Faltas → Editar</i> ou importando a Planilha de Faltas (Importações, opcional).</div>`:''}
-    <div class="msg info">Todos os períodos importados ficam com o motivo <b>${esc(MOTIVOS[0].nome)}</b> (o histórico não guarda motivo). Ajuste na aba Faltas ou importe a Planilha de Faltas para trazer os motivos reais.</div>
+    ${incertos?`<div class="msg info"><b>${incertos}</b> ${plural(incertos,'falta começa','faltas começam')} em 01/01/${P.ano}, o primeiro dia da planilha — a data real de início pode ser anterior. Depois você pode corrigir em “2 · Faltas e consultas” → Editar.</div>`:''}
+    <div class="msg info">Todos os períodos importados ficam com o motivo <b>${esc(MOTIVOS[0].nome)}</b> (o histórico não guarda motivo). Ajuste em “2 · Faltas e consultas” ou importe a Planilha de Faltas para trazer os motivos reais.</div>
     ${P.avisos.length?`<div class="msg warn">${P.avisos.slice(0,4).map(esc).join('<br>')}</div>`:''}
     <h3>Nomes parecidos que podem ser o mesmo medicamento</h3>
     ${P.sug.length?`<p class="muted small">Nunca aparecem juntos no mesmo mês, e a dosagem é igual. Desmarque se forem medicamentos diferentes.</p>
@@ -560,7 +588,7 @@ ACT.histAplicar=()=>{
   const P=PLAN, R=construirHist(P); guardarAnterior();
   S.meds=R.meds; S.eps=R.eps; S.seq=R.seq; S.ano=P.ano; S.ultimoDia=R.ultimoISO; S.cobertura={ini:`${P.ano}-01-01`}; S.historicoOk=true;
   logar('Histórico',P.arquivo,`${R.meds.length} medicamentos · ${R.eps.length} faltas · ${R.eps.filter(e=>!e.fim).length} em curso`);
-  fecharModal(); commit(); ativarAba('consultas'); toast('Histórico importado.');
+  fecharModal(); commit(); ativarAba('dados'); toast('Histórico importado. Agora é só importar a lista do SIGAF todo dia.');
 };
 
 /* =====================================================================
@@ -633,10 +661,12 @@ function renderCSV(){
     return `<tr><td class="name">${esc(medDe(e).nome)}</td><td>${fmtBR(e.ini)}</td>
       <td><select data-chg="csvSai" data-id="${e.id}"><option value="encerrar" ${acao==='encerrar'?'selected':''}>Encerrar falta (voltou ao estoque)</option><option value="manter" ${acao==='manter'?'selected':''}>Manter em falta, fora da planilha diária</option></select></td>
       <td>${acao==='encerrar'?`<input type="date" data-chg="csvSaiData" data-id="${e.id}" value="${val}" min="${e.ini}" style="max-width:150px">`:'<span class="muted small">—</span>'}</td></tr>`; }).join('');
-  return {titulo:'Conferir lista diária antes de atualizar',
-    corpo:`<p class="muted small" style="margin-top:0">Arquivo: <b>${esc(P.arquivo)}</b>${c.dataLista?` — lista de <b>${fmtBR(c.dataLista)}</b>`:''}. Itens no arquivo: ${c.itens.length} ·
+  return {titulo:'Conferir a lista do SIGAF',
+    corpo:`<div class="steps" style="margin-top:0">${passo(1,'Escolha o motivo','dos itens em “Entram em falta”.')}${passo(2,'Confira quem saiu','O padrão já está certo na maioria das vezes.')}${passo(3,'Clique em “Atualizar faltas”','no fim desta tela.')}</div>
+    <p class="muted small" style="margin-top:0">Arquivo: <b>${esc(P.arquivo)}</b>${c.dataLista?` — lista de <b>${fmtBR(c.dataLista)}</b>`:''}. Itens no arquivo: ${c.itens.length} ·
       <b>Totalmente desabastecido: ${cont('Totalmente desabastecido')}</b> · Sem demanda: ${cont('Sem Demanda')} · Sem falta: ${c.itens.filter(i=>!i.status).length}. Só os “totalmente desabastecidos” entram na planilha diária.</p>
     <div class="row" style="margin:8px 0 4px"><div class="field" style="max-width:190px"><label for="cLanc">Data de lançamento (dia 1 em falta dos novos)</label><input type="date" id="cLanc" value="${P.dataLanc}" data-chg="csvData"></div></div>
+    ${htmlAutoArq(['plan','pdf','cons','ind'],'Ao clicar em “Atualizar faltas”, baixar automaticamente:')}
     ${semCad.length?`<h3>Nomes que não constam no cadastro (${semCad.length})</h3><p class="muted small">Vincule ao medicamento certo (o nome do CSV passa a ser reconhecido nas próximas vezes) ou cadastre como novo.</p>
       <div class="tbl-wrap"><table class="t"><thead><tr><th>Nome no CSV</th><th>Vincular a</th></tr></thead><tbody>${linhasSem}</tbody></table></div>`:''}
     <h3>Entram em falta (${novos.length})</h3>
@@ -696,6 +726,7 @@ ACT.csvAplicar=()=>{
   S.csv={arquivo:P.arquivo,dataLista:P.csv.dataLista,dataLanc:dl,aplicadoEm:agoraBR(),total:ids.size};
   logar('Lista diária (CSV)',P.arquivo,`${novos} ${plural(novos,'nova','novas')} · ${enc} ${plural(enc,'encerrada','encerradas')} · ${cont} continuam${criados?` · ${criados} cadastrados`:''}`);
   fecharModal(); commit(); toast(`Lista atualizada: ${novos} novas, ${enc} encerradas, ${cont} continuam.`);
+  gerarAutomaticosCSV();
 };
 
 /* =====================================================================
@@ -850,7 +881,7 @@ ACT.indAplicar=()=>{
 /* =====================================================================
    ABAS
    ===================================================================== */
-let ativa='consultas';
+let ativa='dados';
 function ativarAba(t){
   ativa=t;
   $$('.tab').forEach(s=>s.classList.toggle('on',s.id==='tab-'+t));
@@ -867,7 +898,7 @@ function renderAll(){
   renderTab(ativa);
 }
 const optMot=(sel)=>MOTIVOS.map(m=>`<option ${m.nome===sel?'selected':''}>${esc(m.nome)}</option>`).join('');
-const vazioSemHist=()=>`<div class="card"><div class="empty"><b>Comece importando o histórico</b>Carregue o arquivo Med_em_falta_Consolidado na aba Dados. Depois disso, as faltas do dia são registradas, editadas e encerradas ali, e as consultas aparecem aqui.</div><div style="text-align:center"><button class="btn" data-act="irImport">Ir para Dados</button></div></div>`;
+const vazioSemHist=()=>`<div class="card"><div class="empty"><b>Ainda não há dados</b>Comece pela aba “1 · Atualizar o dia”: importe uma vez o histórico (Med_em_falta_Consolidado). Depois disso, as faltas e a consulta de paciente aparecem aqui.</div><div style="text-align:center"><button class="btn" data-act="irImport">Ir para “Atualizar o dia”</button></div></div>`;
 
 /* =====================================================================
    SELETOR DE MEDICAMENTO — busca com lista de resultados (mesmo modelo do
@@ -930,11 +961,10 @@ const PICK_ONSEL={};
 /* =====================================================================
    ABA FALTAS — inserir, retirar e alterar
    ===================================================================== */
-const UI={sit:'aberto',busca:'',ord:'nome',dir:1};
+const UI={sit:'aberto',busca:'',ord:'nome',dir:1,regOpen:false,outrasOpen:false};
 function htmlRegistrarFalta(){
-  return `<div class="card">
-    <h2>Registrar falta</h2>
-    <p class="lead">Escolha o medicamento na lista e o motivo. O dia 1 em falta é a data de lançamento (hoje, por padrão).</p>
+  return `<details class="box" id="dRegistrar" ${UI.regOpen?'open':''}><summary>Registrar uma falta à mão <span class="muted">— só para item que não veio na lista do SIGAF</span></summary>
+    <p class="intro">Escolha o medicamento, o motivo e o primeiro dia em falta (hoje, por padrão). Para corrigir ou encerrar uma falta que já existe, use a aba “2 · Faltas e consultas”.</p>
     <div class="row">
       ${pickCampo('rg','rgMed','Medicamento')}
       <div class="field" style="min-width:230px"><label for="rgMot">Motivo</label><select id="rgMot"><option value="">Selecione…</option>${optMot('')}</select></div>
@@ -942,27 +972,28 @@ function htmlRegistrarFalta(){
       <button class="btn" data-act="registrar">Registrar falta</button>
     </div>
     <div id="rgMsg"></div>
-  </div>`;
+  </details>`;
 }
 function renderDados(){
   const el=$('#tab-dados');
-  el.innerHTML=(S.meds.length?htmlRegistrarFalta():'<div class="card"><div class="empty"><b>Cadastro vazio</b>Comece importando o histórico logo abaixo.</div></div>')
-    + htmlImportacoes();
+  el.innerHTML=S.meds.length ? htmlRotina()+htmlRegistrarFalta()+htmlOutrasImportacoes()+htmlAtividades()
+                             : htmlPrimeiroUso();
 }
+document.addEventListener('toggle',e=>{ const id=e.target&&e.target.id; if(id==='dRegistrar') UI.regOpen=e.target.open; if(id==='dOutras') UI.outrasOpen=e.target.open; },true);
 function htmlFaltasKPIs(){
   const ab=emFaltaHoje(), naPlan=ab.filter(e=>e.lista===true).length, semMot=ab.filter(e=>!e.mi).length;
   return `<div class="kpis">
     <div class="kpi"><div class="v">${ab.length}</div><div class="l">medicamentos em falta hoje</div></div>
     <div class="kpi"><div class="v">${naPlan}</div><div class="l">na planilha diária (totalmente desabastecidos)</div></div>
     <div class="kpi ${semMot?'warn':''}"><div class="v">${semMot}</div><div class="l">com motivo ainda não confirmado</div>${semMot?'<button data-act="verSemMotivo">Ver esses itens</button>':''}</div>
-    <div class="kpi"><div class="v" style="font-size:20px;padding-top:8px">${S.csv?fmtBR(S.csv.dataLanc):'—'}</div><div class="l">última atualização pelo CSV diário</div></div>
+    <div class="kpi"><div class="v" style="font-size:20px;padding-top:8px">${S.csv?fmtBR(S.csv.dataLanc):'—'}</div><div class="l">última lista do SIGAF importada</div></div>
   </div>`;
 }
 function htmlFaltasLista(){
   return `<h2 class="sec-title" id="secFaltas">Faltas registradas</h2>
   <div class="card">
     <div class="row" style="margin-bottom:12px;justify-content:space-between">
-      <h2 style="margin:0">Lista de faltas</h2>
+      <div><h2 style="margin:0">Lista de faltas</h2><p class="muted small" style="margin:4px 0 0">Corrija o motivo direto na tabela. Use <b>Editar</b> para datas e <b>Encerrar</b> quando o item voltar ao estoque.</p></div>
       <div class="row">
         <div class="field" style="min-width:190px"><label for="fSit">Mostrar</label><select id="fSit" data-chg="fFiltro"><option value="aberto">Em falta hoje</option><option value="semmot">Motivo a confirmar</option><option value="fechada">Encerradas</option><option value="todas">Todas</option></select></div>
         <div class="field" style="min-width:230px"><label for="fBusca">Buscar</label><input type="search" id="fBusca" data-inp="fFiltro" placeholder="Nome do medicamento" value="${esc(UI.busca)}"></div>
@@ -974,12 +1005,12 @@ function htmlFaltasLista(){
 function renderConsultas(){
   const el=$('#tab-consultas');
   if(!S.meds.length){ el.innerHTML=vazioSemHist(); return; }
-  const nav=`<div class="quicknav">
+  const nav=`<p class="intro">Aqui você consulta e corrige. Ir direto para:</p><div class="quicknav">
     <button data-act="jumpTo" data-target="secFaltas">Faltas registradas</button>
     <button data-act="jumpTo" data-target="secConsulta">Consulta de paciente</button>
-    <button data-act="jumpTo" data-target="secExport">Exportações</button>
+    <button data-act="jumpTo" data-target="secExport">Gerar arquivos de novo</button>
   </div>`;
-  el.innerHTML=nav+htmlFaltasKPIs()+htmlFaltasLista()+htmlConsultaPaciente()+`<h2 class="sec-title" id="secExport">Exportações</h2>`+htmlExportacoes();
+  el.innerHTML=nav+htmlFaltasKPIs()+htmlFaltasLista()+htmlConsultaPaciente()+`<h2 class="sec-title" id="secExport">Gerar arquivos de novo</h2>`+htmlExportacoes();
   $('#fSit').value=UI.sit; renderTabelaFaltas(); renderConsRes();
 }
 ACT.jumpTo=b=>{ const e=$('#'+b.dataset.target); if(e) e.scrollIntoView({behavior:'smooth',block:'start'}); };
@@ -1123,7 +1154,7 @@ function renderConsRes(){
   box.innerHTML=`<h3 style="margin-top:18px">${esc(nome)}</h3>
     <div class="calc"><div><b>${Math.max(C.atraso,0)}</b><span>dias entre o retorno previsto e o comparecimento</span></div><div><b>${C.total}</b><span>dias em que o medicamento esteve em falta nesse período</span></div><div><b>${C.naoCoberto}</b><span>dias de atraso sem cobertura de falta</span></div></div>
     ${v}${aviso}${C.atraso>0?timelineSVG(CONS.prev,comp,C)+'<p class="muted small" style="margin:2px 0 10px">Trecho vermelho = dias em falta.</p>':''}${tab}
-    <p class="muted small">Regra aplicada: o paciente não perde o processo quando os dias em falta cobrem o atraso (tolerância configurada em Parametrização: ${C.tol} ${plural(C.tol,'dia')}). Conta os dias de ${fmtBR(CONS.prev)} até o dia anterior ao comparecimento.</p>`;
+    <p class="muted small">Regra aplicada: o paciente não perde o processo quando os dias em falta cobrem o atraso (tolerância configurada em Configurações: ${C.tol} ${plural(C.tol,'dia')}). Conta os dias de ${fmtBR(CONS.prev)} até o dia anterior ao comparecimento.</p>`;
 }
 
 /* =====================================================================
@@ -1133,26 +1164,91 @@ function cardImport(titulo,desc,what,status,btn,extra){
   return `<div class="card"><h2>${titulo}</h2><p class="lead">${desc}</p>${status?`<div class="msg ${status.tipo||'info'}" style="margin-top:0">${status.txt}</div>`:''}
     <div class="drop" data-what="${what}"><span class="muted small">Arraste o arquivo para cá ou escolha no computador.${extra||''}</span><button class="btn" data-act="pick" data-what="${what}">${btn||'Escolher arquivo'}</button></div></div>`;
 }
-function htmlImportacoes(){
-  const ab=emFaltaHoje().length;
-  const stH=S.historicoOk?{tipo:'ok',txt:`Histórico carregado: <b>${S.meds.length}</b> medicamentos, <b>${S.eps.length}</b> faltas (ano ${S.ano}), <b>${ab}</b> em falta hoje.`}:{tipo:'warn',txt:'Nenhum histórico importado ainda. Comece por aqui.'};
-  const stC=S.csv?{tipo:'ok',txt:`Última atualização: lista de <b>${fmtBR(S.csv.dataLista||S.csv.dataLanc)}</b> aplicada em ${esc(S.csv.aplicadoEm)} (${esc(S.csv.arquivo)}) — ${S.csv.total} totalmente desabastecidos.`}:{tipo:'info',txt:S.historicoOk?'Nenhuma lista diária importada ainda.':'Importe o histórico antes.'};
-  return `<h2 class="sec-title">Importações</h2>
-  <div class="msg info" style="margin-top:0"><b>Como as duas importações abaixo se relacionam:</b> o <b>Histórico (Consolidado)</b> é usado uma vez (ou de vez em quando, se precisar corrigir datas antigas) só para trazer o passado — ele <i>substitui</i> os dados atuais. A partir do momento em que o histórico está correto, a fonte do dia a dia passa a ser só a <b>Lista diária (CSV do SIGAF)</b>, importada sempre que você baixa um novo arquivo: ela soma registros ao que já existe, sem apagar nada. Depois de importar e corrigir o histórico, você não precisa reimportar o Consolidado de novo — todas as exportações (Consolidado, Planilha de Faltas, Indicador) são geradas a partir dos registros já salvos no sistema, atualizados dia a dia pela lista diária.</div>
-  <div class="grid2">
-    ${cardImport('1. Histórico — Med_em_falta_Consolidado','Arquivo Excel com uma aba por mês e o Consolidado. Cada medicamento é lido dia a dia e vira períodos de falta que você pode editar depois. Substitui os dados atuais. Use uma vez para trazer o passado — depois disso, o dia a dia é mantido pela Lista diária (CSV), não reimportando este arquivo.','hist',stH,'Escolher histórico (.xlsx)')}
-    ${cardImport('2. Lista diária — medicamentoEmFalta (.csv)','Lista do SIGAF. Só os itens “Totalmente desabastecido” entram na planilha diária. Antes de aplicar, você confere quem entra, quem sai e escolhe o motivo dos novos.','csv',stC,'Escolher CSV do dia')}
-  </div>
-  <h2 class="sec-title">Complementos (opcionais)</h2>
-  <div class="grid2">
-    ${cardImport('Planilha de Faltas anterior','Traz o dia real de entrada em falta e o motivo de cada item. Útil para corrigir faltas que começaram antes de 01/01 (o histórico só mostra a partir do primeiro dia da planilha).','plan',null,'Escolher planilha (.xlsm/.xlsx)')}
-    ${cardImport('Indicador de Falta','Traz os números diários já fechados por motivo (Almox × Estoque Estadual) e o denominador do percentual de cada mês. Sem ele, o Indicador é calculado só a partir dos registros do sistema.','ind',null,'Escolher indicador (.xlsx)')}
-  </div>
-  <div class="card"><h2>Registro de atividades</h2>
-    ${S.log.length?S.log.slice(0,15).map(l=>`<div class="logline"><time>${esc(l.ts)}</time><div><b>${esc(l.tipo)}</b>${l.arquivo?` — ${esc(l.arquivo)}`:''}<div class="muted small">${esc(l.resumo)}</div></div></div>`).join(''):'<p class="muted">Nada registrado ainda.</p>'}
-    ${temAnterior()?`<div style="margin-top:12px"><button class="btn ghost" data-act="desfazer">Desfazer a última importação</button></div>`:''}
+const passo=(n,t,d)=>`<div class="step"><span class="num">${n}</span><div><b>${t}</b>${d}</div></div>`;
+function nomesAuto(){ const a=autoCfg(), L=[]; if(a.plan) L.push('Planilha de Faltas (Excel)'); if(a.pdf) L.push('Planilha de Faltas (PDF)'); if(a.cons) L.push('Consolidado'); if(a.ind) L.push('Indicador'); return L; }
+/* Tela principal do dia a dia */
+function htmlRotina(){
+  const H=hoje(), feito=S.csv&&S.csv.dataLanc===H, arqs=nomesAuto();
+  const status=feito
+    ? `<span class="badge b-green">✓ Lista de hoje já importada</span><span class="muted">aplicada em ${esc(S.csv.aplicadoEm)} · ${S.csv.total} totalmente desabastecidos. Se baixar uma lista mais nova no SIGAF, pode importar de novo.</span>`
+    : `<span class="badge b-amber">Falta importar a lista de hoje</span><span class="muted">${S.csv?`Última lista importada: ${fmtBR(S.csv.dataLanc)}.`:'Nenhuma lista do SIGAF importada ainda.'}</span>`;
+  return `<div class="hero">
+    <h2>Rotina do dia</h2>
+    <p class="lead">Um único passo por dia: importar a lista de faltas do SIGAF. O resto o sistema faz sozinho.</p>
+    <div class="status-line">${status}</div>
+    <div class="steps">
+      ${passo(1,'Baixe a lista no SIGAF','O arquivo “medicamentoEmFalta” (.csv).')}
+      ${passo(2,'Traga o arquivo para cá','Arraste para a área verde abaixo ou clique no botão.')}
+      ${passo(3,'Confira e escolha o motivo','Só dos medicamentos que entraram em falta hoje.')}
+      ${passo(4,'Clique em “Atualizar faltas”',arqs.length?`Baixam sozinhos: ${arqs.join(', ')}.`:'Nenhum arquivo automático marcado.')}
+    </div>
+    <div class="drop big" data-what="csv">
+      <button class="btn" data-act="pick" data-what="csv">Importar a lista do SIGAF (.csv)</button>
+      <span class="muted">ou arraste o arquivo para cá</span>
+    </div>
+    ${temAnterior()?`<p class="muted small" style="margin:10px 0 0">Importou o arquivo errado? <button class="btn sm link" data-act="desfazer">Desfazer a última importação</button></p>`:''}
   </div>`;
 }
+/* Primeiro uso: cadastro vazio */
+function htmlPrimeiroUso(){
+  return `<div class="hero">
+    <h2>Bem-vindo! Vamos começar</h2>
+    <p class="lead">Na primeira vez, o sistema precisa conhecer o passado. Depois disso, a rotina é só importar a lista do SIGAF uma vez por dia.</p>
+    <div class="steps">
+      ${passo(1,'Importe o histórico','O arquivo Med_em_falta_Consolidado do ano (.xlsx). Feito só uma vez.')}
+      ${passo(2,'Confira a tela que abrir','Veja os nomes parecidos e clique em “Importar histórico”.')}
+      ${passo(3,'A partir daí, todo dia','Importe a lista do SIGAF. Os arquivos saem sozinhos.')}
+    </div>
+    <div class="drop big" data-what="hist">
+      <button class="btn" data-act="pick" data-what="hist">Importar o histórico (Med_em_falta_Consolidado .xlsx)</button>
+      <span class="muted">ou arraste o arquivo para cá</span>
+    </div>
+    <p class="muted small" style="margin:12px 0 0">Já tem um backup deste sistema? <button class="btn sm link" data-act="pick" data-what="backup">Restaurar backup (.json)</button></p>
+  </div>`;
+}
+/* Importações de uso eventual, recolhidas */
+function htmlOutrasImportacoes(){
+  const ab=emFaltaHoje().length;
+  const stH=S.historicoOk?{tipo:'ok',txt:`Histórico carregado: ${S.meds.length} medicamentos, ${S.eps.length} faltas (ano ${S.ano}), ${ab} em falta hoje.`}:null;
+  return `<details class="box" id="dOutras" ${UI.outrasOpen?'open':''}><summary>Outras importações <span class="muted">— uso eventual, não fazem parte da rotina</span></summary>
+    <div class="grid2">
+      ${cardImport('Histórico (Med_em_falta_Consolidado)','<b>Atenção: substitui todos os dados atuais.</b> Use só para começar do zero ou refazer o passado.','hist',stH,'Importar histórico (.xlsx)')}
+      ${cardImport('Planilha de Faltas antiga','Corrige o dia real de entrada em falta e o motivo dos itens, por exemplo de faltas que começaram antes de 01/01. Não apaga nada.','plan',null,'Importar planilha (.xlsm/.xlsx)')}
+      ${cardImport('Indicador de Falta já fechado','Traz os números de dias que já foram fechados e o denominador de cada mês. Não apaga nada.','ind',null,'Importar indicador (.xlsx)')}
+    </div>
+  </details>`;
+}
+function htmlAtividades(){
+  return `<details class="box"><summary>Histórico de atividades <span class="muted">— o que foi importado e gerado</span></summary>
+    ${S.log.length?S.log.slice(0,15).map(l=>`<div class="logline"><time>${esc(l.ts)}</time><div><b>${esc(l.tipo)}</b>${l.arquivo?` — ${esc(l.arquivo)}`:''}<div class="muted small">${esc(l.resumo)}</div></div></div>`).join(''):'<p class="muted">Nada registrado ainda.</p>'}
+    ${temAnterior()?`<div style="margin-top:12px"><button class="btn ghost" data-act="desfazer">Desfazer a última importação</button></div>`:''}
+  </details>`;
+}
+/* Guia "Como usar" */
+ACT.ajuda=()=>abrirModal(()=>({titulo:'Como usar o sistema',corpo:`<div class="guide">
+  <h3>Todo dia (a única rotina)</h3>
+  <ol><li>Baixe no SIGAF a lista de faltas (<b>medicamentoEmFalta.csv</b>).</li>
+    <li>Na aba <b>1 · Atualizar o dia</b>, clique em <b>Importar a lista do SIGAF</b>.</li>
+    <li>Na tela de conferência, escolha o <b>motivo</b> dos medicamentos que entraram em falta.</li>
+    <li>Clique em <b>Atualizar faltas</b>. Baixam sozinhos a <b>Planilha de Faltas</b>, o <b>Consolidado</b> e o <b>Indicador</b>.</li></ol>
+  <p class="muted small">A lista do SIGAF é a referência: quem aparece como “Totalmente desabastecido” entra ou continua em falta; quem some da lista tem a falta encerrada.</p>
+  <h3>Só uma vez</h3>
+  <ul><li>Importar o histórico (<b>Med_em_falta_Consolidado</b>) para o sistema conhecer o passado.</li>
+    <li>Se o histórico foi importado antes da correção dos dias corridos: em <b>Configurações</b>, use “Procurar faltas interrompidas por fim de semana / feriado”.</li></ul>
+  <h3>Quando precisar</h3>
+  <ul><li><b>2 · Faltas e consultas</b>: ver quem está em falta, corrigir datas e motivos, encerrar uma falta, fazer a <b>consulta de paciente</b> e gerar os arquivos de novo.</li>
+    <li><b>Configurações</b>: tolerância da consulta de paciente, denominador do Indicador, cadastro de medicamentos e <b>backup</b>.</li></ul>
+  <h3>Como os dias são contados</h3>
+  <ul><li>Dias corridos: todos os dias do calendário, inclusive fins de semana e feriados.</li>
+    <li>A falta começa no dia em que o item aparece na lista do SIGAF e termina no dia anterior à lista em que ele não aparece mais.</li>
+    <li>Na Planilha de Faltas, “Dias em falta” = hoje − dia de entrada (igual ao Excel original).</li></ul>
+  <h3>Termos</h3>
+  <dl><dt>Totalmente desabastecido</dt><dd>Status do SIGAF. Só esses itens entram na Planilha de Faltas.</dd>
+    <dt>Motivo a confirmar</dt><dd>Falta cujo motivo ainda não foi escolhido (vem do histórico como “Motivos Diversos”).</dd>
+    <dt>Fora da planilha diária</dt><dd>Item ainda em falta no sistema, mas que não está mais como totalmente desabastecido no SIGAF. Não conta no Consolidado nem no Indicador.</dd></dl>
+  <h3>Cuidado com os dados</h3>
+  <p class="muted small" style="margin:0">Tudo fica salvo neste navegador, neste computador. Baixe um <b>backup</b> de vez em quando (Configurações → Backup e dados).</p>
+</div>`,rodape:`<button class="btn" data-act="fechar">Entendi</button>`}));
 ACT.desfazer=()=>{ if(confirm('Voltar ao estado anterior à última importação? Alterações feitas depois dela serão perdidas.')) desfazerUltima(); };
 
 /* =====================================================================
@@ -1178,22 +1274,21 @@ const NAVY='FF1F4E79', ROSA='FFFFC7CE', VERM_SUAVE='FFF4B6B0';
 function htmlExportacoes(){
   const pl=itensPlanilha({ord:'nome',off:new Set(),on:new Set()});
   const dm=diasPorMed(S.ano); let comFalta=0; dm.forEach(a=>{ if(a.some(s=>s.size)) comFalta++; });
-  return `<div class="grid2">
+  return `<div class="msg info" style="margin-top:0">Normalmente você <b>não precisa</b> desta parte: os três arquivos já saem sozinhos quando você importa a lista do SIGAF. Use aqui para baixar de novo, escolher outro ano ou tirar algum item de um arquivo — cada botão mostra antes como o arquivo vai sair.</div>
+  <div class="grid2">
     <div class="card"><h2>Med_em_falta_Consolidado</h2>
-      <p class="lead">Gerado automaticamente a partir da Planilha de Faltas diária: todo item que está (ou esteve) na planilha recebe “1” em cada dia, do dia de entrada em falta até hoje ou até o fim da falta — dias corridos, inclusive fins de semana e feriados. Também sai junto, sozinho, sempre que você baixa a Planilha de Faltas. Mesmo formato do original: uma aba por mês e a aba Consolidado com os totais.</p>
+      <p class="lead">Uma aba por mês com “1” em cada dia em falta (dias corridos) e a aba Consolidado com os totais.</p>
       <div class="msg info" style="margin-top:0"><b>${S.meds.length}</b> medicamentos no cadastro · <b>${comFalta}</b> com falta em ${S.ano}.</div>
-      <button class="btn" data-act="expCons">Conferir e exportar</button></div>
+      <button class="btn" data-act="expCons">Ver e baixar</button></div>
     <div class="card"><h2>Planilha de Faltas (diária)</h2>
-      <p class="lead">Lista dos medicamentos totalmente desabastecidos, com dia de entrada em falta, dias em falta, previsão de chegada e motivo. Excel ou PDF.</p>
+      <p class="lead">Lista do dia dos totalmente desabastecidos e dos suspensos. Excel ou PDF de uma página.</p>
       <div class="msg info" style="margin-top:0"><b>${pl.principal.length}</b> ${plural(pl.principal.length,'item','itens')} na lista principal · <b>${pl.suspensos.length}</b> ${plural(pl.suspensos.length,'suspenso temporário','suspensos temporários')}.</div>
-      <button class="btn" data-act="expPlan">Conferir e exportar</button></div>
+      <button class="btn" data-act="expPlan">Ver e baixar</button></div>
     <div class="card"><h2>Indicador de Falta</h2>
-      <p class="lead">Um Excel com uma aba por mês: falta por motivo (Almox × Estoque Estadual), nº de medicamentos em falta, percentual de falta e os dois gráficos.</p>
+      <p class="lead">Uma aba por mês: faltas por motivo, nº em falta, percentual e os dois gráficos.</p>
       <div class="msg info" style="margin-top:0">Ano ${S.ano} · ${Object.keys(S.indImp).length?`${Object.keys(S.indImp).length} dias fechados importados + dias calculados`:'todos os dias calculados a partir das faltas do sistema'}.</div>
-      <button class="btn" data-act="expInd">Conferir e exportar</button></div>
-  </div>
-  <div class="card"><h2>Antes de exportar</h2>
-    <p class="lead" style="margin-bottom:0">Cada botão abre uma tela de conferência: você vê a listagem exatamente como sairá no arquivo, ajusta o que precisar e só então gera o download. O backup completo dos dados fica em Parametrização.</p></div>`;
+      <button class="btn" data-act="expInd">Ver e baixar</button></div>
+  </div>`;
 }
 
 /* ---------------------------------------------------------------------
@@ -1283,15 +1378,38 @@ function itensPlanilha(P){
   return {principal,fora,suspensos,
     finalP:[...principal,...fora].filter(x=>x.sel), finalS:suspensos.filter(x=>x.sel)};
 }
-ACT.expPlan=()=>{ PLAN={tipo:'expPlan',ord:'nome',off:new Set(),on:new Set(),comCons:true}; abrirModal(renderExpPlan); };
-CHG.plCons=t=>{ PLAN.comCons=t.checked; };
-/* Consolidado gerado automaticamente junto com a Planilha de Faltas diária */
-async function baixarConsolidadoJunto(){
-  const ano=+hoje().slice(0,4), buf=await gerarConsolidado(ano);
-  await new Promise(r=>setTimeout(r,600)); // pequeno intervalo para o navegador aceitar o segundo download
-  baixar(buf,`Med_em_falta_Consolidado_${ano}.xlsx`,MIME_XLSX);
-  logar('Exportação',`Med_em_falta_Consolidado_${ano}.xlsx`,'gerado automaticamente junto com a Planilha de Faltas');
+/* ---------------------------------------------------------------------
+   ARQUIVOS AUTOMÁTICOS — a lista do SIGAF é a referência: ao aplicar o CSV diário
+   (ou ao baixar a Planilha de Faltas), o sistema gera junto o Consolidado e o Indicador.
+   --------------------------------------------------------------------- */
+const autoCfg=()=>{ const a=S.param.auto||(S.param.auto={}); ['plan','pdf','cons','ind'].forEach(k=>{ if(typeof a[k]!=='boolean') a[k]=(k!=='pdf'); }); return a; };
+CHG.autoArq=t=>{ autoCfg()[t.dataset.k]=t.checked; salvar(); };
+const espera=ms=>new Promise(r=>setTimeout(r,ms)); // intervalo para o navegador aceitar vários downloads seguidos
+function htmlAutoArq(quais,titulo){
+  const a=autoCfg(), ano=hoje().slice(0,4), nomes={plan:`Planilha de Faltas (Excel)`,pdf:`Planilha de Faltas (PDF, 1 página)`,cons:`Med_em_falta_Consolidado_${ano}`,ind:`Indicador_de_Falta_${ano}`};
+  return `<div class="msg info" style="margin-top:0"><b>${titulo}</b><div class="pill-row" style="margin-top:6px;gap:14px">${quais.map(k=>`<label class="chk"><input type="checkbox" data-chg="autoArq" data-k="${k}" ${a[k]?'checked':''}> ${nomes[k]}</label>`).join('')}</div>
+    <span class="muted small">A escolha fica salva para as próximas vezes. Se o navegador perguntar, permita “vários downloads” para este arquivo.</span></div>`;
 }
+async function baixarComplementos(){
+  const a=autoCfg(), ano=+hoje().slice(0,4), feitos=[];
+  if(a.cons){ libExcel(); const buf=await gerarConsolidado(ano); await espera(700); baixar(buf,`Med_em_falta_Consolidado_${ano}.xlsx`,MIME_XLSX); feitos.push('Consolidado'); }
+  if(a.ind){ libExcel(); const r=await gerarIndicador(ano); await espera(700); baixar(r.buf,`Indicador_de_Falta_${ano}.xlsx`,MIME_XLSX); feitos.push('Indicador'+(r.graficos?'':' (sem gráficos)')); }
+  if(feitos.length) logar('Exportação automática','',feitos.join(' · ')+` ${ano}`);
+  return feitos;
+}
+/* Chamado logo depois de aplicar o CSV do SIGAF */
+async function gerarAutomaticosCSV(){
+  const a=autoCfg(); if(!a.plan&&!a.pdf&&!a.cons&&!a.ind) return;
+  try{
+    const R=itensPlanilha({ord:'nome',off:new Set(),on:new Set()}), feitos=[];
+    if(a.plan){ libExcel(); const buf=await gerarPlanilhaXlsx(R.finalP,R.finalS); baixar(buf,nomePlan()+'.xlsx',MIME_XLSX); feitos.push('Planilha de Faltas'); }
+    if(a.pdf){ libPDF(); if(feitos.length) await espera(700); baixar(gerarPlanilhaPDF(R.finalP,R.finalS),nomePlan()+'.pdf'); feitos.push('PDF'); }
+    if(feitos.length) logar('Exportação automática',nomePlan(),`${feitos.join(' + ')}: ${R.finalP.length} itens + ${R.finalS.length} suspensos`);
+    feitos.push(...await baixarComplementos()); salvar(); renderAll();
+    toast('Arquivos gerados: '+feitos.join(', ')+'.');
+  }catch(err){ console.error(err); modalMsg('Faltas atualizadas, mas os arquivos não foram gerados',`<p>${esc(err.message||err)}</p><p class="muted small">Os dados foram salvos. Gere os arquivos em Consultas → Exportações.</p>`); }
+}
+ACT.expPlan=()=>{ PLAN={tipo:'expPlan',ord:'nome',off:new Set(),on:new Set()}; abrirModal(renderExpPlan); };
 CHG.plOrd=t=>{ PLAN.ord=t.value; desenharModal(true); };
 CHG.plSel=t=>{ const id=t.dataset.id, g=t.dataset.g; if(g==='f'){ t.checked?PLAN.on.add(id):PLAN.on.delete(id); } else { t.checked?PLAN.off.delete(id):PLAN.off.add(id); } desenharModal(true); };
 const txtPrev=p=>p?fmtBR(p):'Sem Previsão';
@@ -1306,9 +1424,9 @@ function renderExpPlan(){
   return {titulo:'Conferir a Planilha de Faltas',
     corpo:`<div class="row" style="margin-bottom:8px;justify-content:space-between"><div class="muted small" style="flex:1;min-width:240px">Atualização: <b>${fmtBR(H)}</b>${S.csv?` · lista do SIGAF de <b>${fmtBR(S.csv.dataLista||S.csv.dataLanc)}</b>`:' · nenhum CSV diário aplicado ainda'}. “Dias em falta” = hoje − dia de entrada.</div>
       <div class="field" style="min-width:190px"><label for="pOrd">Ordenar por</label><select id="pOrd" data-chg="plOrd"><option value="nome" ${P.ord==='nome'?'selected':''}>Nome do medicamento</option><option value="dias" ${P.ord==='dias'?'selected':''}>Mais dias em falta</option><option value="ini" ${P.ord==='ini'?'selected':''}>Data de entrada</option></select></div></div>
-    <div class="msg info" style="margin-top:0"><label class="chk"><input type="checkbox" data-chg="plCons" ${P.comCons?'checked':''}> Gerar junto, automaticamente, o <b>Med_em_falta_Consolidado_${hoje().slice(0,4)}.xlsx</b> atualizado com os itens da planilha diária</label></div>
-    ${semLista?`<div class="msg warn">Nenhum item está marcado como “totalmente desabastecido”. Aplique o CSV diário em Importações, ou marque os itens na aba Faltas.</div>`:''}
-    ${semMot?`<div class="msg warn"><b>${semMot}</b> ${plural(semMot,'item está','itens estão')} com motivo ainda não confirmado (vem como “Motivos Diversos”). Confirme na aba Faltas antes de enviar, se necessário.</div>`:''}
+    ${htmlAutoArq(['cons','ind'],'Gerar junto, automaticamente:')}
+    ${semLista?`<div class="msg warn">Nenhum item está marcado como “totalmente desabastecido”. Importe a lista do SIGAF na aba “1 · Atualizar o dia”.</div>`:''}
+    ${semMot?`<div class="msg warn"><b>${semMot}</b> ${plural(semMot,'item está','itens estão')} com motivo ainda não confirmado (vem como “Motivos Diversos”). Confirme em “2 · Faltas e consultas” antes de enviar, se necessário.</div>`:''}
     <h3 style="margin-top:6px">Medicamentos em falta (${R.finalP.length} de ${R.principal.length}${R.fora.length?`, mais ${R.fora.filter(x=>x.sel).length} adicionados`:''})</h3>
     <p class="muted small" style="margin-top:0">Desmarque para tirar um item apenas deste arquivo.</p>
     ${tab(R.principal,'Nenhum medicamento marcado como totalmente desabastecido.')}
@@ -1320,16 +1438,14 @@ function renderExpPlan(){
 }
 const nomePlan=()=>{ const h=hoje(); return `Planilha_de_Faltas_${h.slice(8)}_${h.slice(5,7)}_${h.slice(0,4)}`; };
 ACT.expPlanXlsx=()=>executar('Gerando o Excel…',async()=>{
-  const cons=PLAN.comCons, R=itensPlanilha(PLAN), buf=await gerarPlanilhaXlsx(R.finalP,R.finalS); baixar(buf,nomePlan()+'.xlsx',MIME_XLSX);
+  const R=itensPlanilha(PLAN), buf=await gerarPlanilhaXlsx(R.finalP,R.finalS); baixar(buf,nomePlan()+'.xlsx',MIME_XLSX);
   logar('Exportação',nomePlan()+'.xlsx',`${R.finalP.length} itens + ${R.finalS.length} suspensos`);
-  if(cons) await baixarConsolidadoJunto();
-  salvar(); toast(cons?'Planilha e Consolidado gerados.':'Excel gerado.');
+  const f=await baixarComplementos(); salvar(); toast(f.length?`Gerados: Planilha, ${f.join(', ')}.`:'Excel gerado.');
 });
 ACT.expPlanPdf=()=>executar('Gerando o PDF…',async()=>{
-  const cons=PLAN.comCons, R=itensPlanilha(PLAN); libPDF(); const blob=gerarPlanilhaPDF(R.finalP,R.finalS); baixar(blob,nomePlan()+'.pdf');
+  const R=itensPlanilha(PLAN); libPDF(); const blob=gerarPlanilhaPDF(R.finalP,R.finalS); baixar(blob,nomePlan()+'.pdf');
   logar('Exportação',nomePlan()+'.pdf',`${R.finalP.length} itens + ${R.finalS.length} suspensos`);
-  if(cons){ libExcel(); await baixarConsolidadoJunto(); }
-  salvar(); toast(cons?'PDF e Consolidado gerados.':'PDF gerado.');
+  const f=await baixarComplementos(); salvar(); toast(f.length?`Gerados: PDF, ${f.join(', ')}.`:'PDF gerado.');
 });
 const TEAL_ESCURO='FF31859C', AZUL_CLARO='FFB7DEE8', VERDE_CLARO='FFD7E4BD', NAVY_AVISO='FF002060';
 async function gerarPlanilhaXlsx(P,Sp){
@@ -1443,7 +1559,7 @@ function renderExpInd(){
   const P=PLAN, R=resumoIndicador(P.ano), M=R[P.mes], I=M.I;
   return {titulo:'Conferir o Indicador de Falta',
     corpo:`<div class="row" style="margin-bottom:10px"><div class="field" style="max-width:120px"><label for="xAno">Ano</label><select id="xAno" data-chg="expAno">${optAnos(P.ano)}</select></div>
-      <div class="muted small" style="flex:1;min-width:240px">Nº em falta = Almox (motivos diversos) + Estoque Estadual. % = Nº × 100 ÷ denominador do mês (ajustável em Parametrização).</div></div>
+      <div class="muted small" style="flex:1;min-width:240px">Nº em falta = Almox (motivos diversos) + Estoque Estadual. % = Nº × 100 ÷ denominador do mês (ajustável em Configurações).</div></div>
     <div class="tbl-wrap" style="max-height:230px"><table class="t"><thead><tr><th>Mês</th><th class="num">Dias com dados</th><th class="num">Dias fechados (importados)</th><th class="num">Denominador</th><th class="num">% médio</th><th class="num">% máximo</th></tr></thead><tbody>
     ${R.map(m=>`<tr class="${m.mi===P.mes?'sel':''}"><td><button class="btn sm link" data-act="indVer" data-mi="${m.mi}">${m.nome}</button></td><td class="num">${m.dias||'—'}</td><td class="num">${m.imp||'—'}</td><td class="num">${m.denom}${m.denOrigem==='herdado'?` <span class="badge b-gray" title="Repete o valor de ${MESES_ABR[m.denDe-1]}">= ${MESES_ABR[m.denDe-1]}</span>`:m.denOrigem==='padrao'?' <span class="badge b-gray">padrão</span>':''}</td><td class="num">${f2(m.med)}</td><td class="num">${f2(m.max)}</td></tr>`).join('')}</tbody></table></div>
     <h3>${MESES[P.mes]} de ${P.ano} — dia a dia</h3>
@@ -1541,7 +1657,8 @@ function renderParam(){
     return `<div class="field" style="min-width:112px;max-width:126px"><label for="den${mes}">${MESES_ABR[i]}</label>
       <input type="number" id="den${mes}" min="1" step="1" placeholder="${ef.val}" value="${explicito||''}" data-chg="pmDen" data-m="${mes}">
       <span class="muted small" style="font-size:11px">${nota}</span></div>`; }).join('');
-  el.innerHTML=`<div class="grid2">
+  el.innerHTML=`<p class="intro">Ajustes que raramente mudam. Normalmente você só volta aqui para baixar um <b>backup</b> ou corrigir o cadastro de um medicamento.</p>
+  <div class="grid2">
     <div class="card"><h2>Consulta de paciente</h2>
       <p class="lead">O paciente <b>não perde o processo</b> quando a falta do medicamento no período somada à tolerância abaixo é maior ou igual ao atraso — ou seja, quando os dias sem cobertura (atraso menos dias em falta) não superam a tolerância.</p>
       <div class="row"><div class="field" style="max-width:180px"><label for="pmTol">Tolerância (dias)</label><input type="number" id="pmTol" min="0" step="1" value="${+S.param.tolerancia||0}" data-chg="pmTol"></div>
@@ -1587,8 +1704,8 @@ function renderParam(){
       </div>
       <div class="field-lg" style="margin:14px 0 12px;font-size:12px;color:var(--ink-soft);display:flex;align-items:center;gap:14px;flex-wrap:wrap">
         <span id="pmCount"></span>
-        <span>·</span><button class="btn sm link" data-act="irImport">Importar em lote (Dados)</button>
-        <span>·</span><button class="btn sm link" data-act="irExport">Exportar (Consultas)</button>
+        <span>·</span><button class="btn sm link" data-act="irImport">Importar em lote</button>
+        <span>·</span><button class="btn sm link" data-act="irExport">Gerar arquivos</button>
         <span class="view-toggle" style="margin-left:auto">
           <button type="button" class="view-toggle-btn${PM.view==='table'?' active-view':''}" data-act="pmView" data-v="table" title="Tabela — melhor em telas largas">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="3" y1="15" x2="21" y2="15"/><line x1="9" y1="3" x2="9" y2="21"/></svg> Tabela
@@ -1729,7 +1846,7 @@ ACT.medUnirOk=b=>{
   const m=S.meds.find(x=>x.id===b.dataset.id), alvoId=$('#uAlvo').value; if(!alvoId) return PLAN.desenha('Escolha o medicamento que será mantido.');
   const alvo=S.meds.find(x=>x.id===alvoId);
   const eps=S.eps.filter(e=>e.med===m.id);
-  for(const e of eps){ const cf=sobrepoe(alvoId,e.ini,e.fim); if(cf) return PLAN.desenha(`Os dois têm falta no mesmo período (${fmtBR(e.ini)} a ${e.fim?fmtBR(e.fim):'em aberto'} e ${fmtBR(cf.ini)} a ${cf.fim?fmtBR(cf.fim):'em aberto'}). Ajuste as datas na aba Faltas antes de unir.`); }
+  for(const e of eps){ const cf=sobrepoe(alvoId,e.ini,e.fim); if(cf) return PLAN.desenha(`Os dois têm falta no mesmo período (${fmtBR(e.ini)} a ${e.fim?fmtBR(e.fim):'em aberto'} e ${fmtBR(cf.ini)} a ${cf.fim?fmtBR(cf.fim):'em aberto'}). Ajuste as datas em “2 · Faltas e consultas” antes de unir.`); }
   eps.forEach(e=>e.med=alvoId);
   alvo.alias=[...new Set([...(alvo.alias||[]),m.nome,...(m.alias||[])])].filter(a=>norm(a)!==norm(alvo.nome));
   S.meds.splice(S.meds.indexOf(m),1); logar('Cadastro',alvo.nome,`unido com “${m.nome}”`); fecharModal(); commit(); toast('Medicamentos unidos.');
@@ -1795,19 +1912,19 @@ async function restaurarBackup(file){
   let o; try{ o=JSON.parse(await file.text()); }catch(e){ throw new Error('O arquivo não é um backup válido (JSON ilegível).'); }
   const est=o&&o.estado; if(!o||o.app!=='controle-faltas'||!est||est.v!==1||!Array.isArray(est.meds)||!Array.isArray(est.eps)) throw new Error('Este arquivo não é um backup deste sistema.');
   PLAN={tipo:'backup',est};
-  abrirModal(()=>({titulo:'Restaurar backup',narrow:true,corpo:`<p style="margin-top:0">Backup de <b>${esc(o.exportadoEm||'data desconhecida')}</b>: ${est.meds.length} medicamentos, ${est.eps.length} faltas.</p><div class="msg warn">Os dados atuais (${S.meds.length} medicamentos, ${S.eps.length} faltas) serão substituídos. É possível desfazer logo depois em Importações.</div>`,
+  abrirModal(()=>({titulo:'Restaurar backup',narrow:true,corpo:`<p style="margin-top:0">Backup de <b>${esc(o.exportadoEm||'data desconhecida')}</b>: ${est.meds.length} medicamentos, ${est.eps.length} faltas.</p><div class="msg warn">Os dados atuais (${S.meds.length} medicamentos, ${S.eps.length} faltas) serão substituídos. É possível desfazer logo depois, na aba “1 · Atualizar o dia”.</div>`,
     rodape:`<button class="btn ghost" data-act="fechar">Cancelar</button><button class="btn" data-act="bkOk">Restaurar</button>`}));
 }
 ACT.bkOk=()=>{ const est=PLAN.est; guardarAnterior(); S=migrar(est); logar('Backup','','dados restaurados'); fecharModal(); commit(); toast('Backup restaurado.'); };
 ACT.bkApagar=()=>{
-  abrirModal(()=>({titulo:'Apagar todos os dados',narrow:true,corpo:`<p style="margin-top:0">Isso remove medicamentos, faltas, importações e parâmetros deste navegador. Baixe um backup antes, se precisar dos dados.</p><p class="muted small">Você poderá desfazer logo depois em Importações.</p>`,
+  abrirModal(()=>({titulo:'Apagar todos os dados',narrow:true,corpo:`<p style="margin-top:0">Isso remove medicamentos, faltas, importações e parâmetros deste navegador. Baixe um backup antes, se precisar dos dados.</p><p class="muted small">Você poderá desfazer logo depois, na aba “1 · Atualizar o dia”.</p>`,
     rodape:`<button class="btn ghost" data-act="fechar">Cancelar</button><button class="btn ghost" data-act="bkExportar">Baixar backup</button><button class="btn danger" data-act="bkApagarOk">Apagar tudo</button>`}));
 };
-ACT.bkApagarOk=()=>{ guardarAnterior(); S=novoEstado(); fecharModal(); commit(); ativarAba('consultas'); toast('Dados apagados.'); };
+ACT.bkApagarOk=()=>{ guardarAnterior(); S=novoEstado(); fecharModal(); commit(); ativarAba('dados'); toast('Dados apagados.'); };
 
 /* ---------- início ---------- */
 function init(){
-  reindex(); renderAll(); ativarAba('consultas'); salvar();
+  reindex(); renderAll(); ativarAba('dados'); salvar();
   window.addEventListener('beforeunload',()=>{ try{ salvar(); }catch(e){} });
 }
 init();
