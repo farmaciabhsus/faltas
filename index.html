@@ -1206,7 +1206,7 @@ function htmlRotina(){
 /* Dados deste computador + backup: o que garante que outro computador/pessoa continue do ponto certo */
 function htmlCardRede(){
   const c=REDE.cfg, ok=redeConfigurada();
-  const linhas=ok?DESTINOS.map(D=>`<tr><td><b>${D.rot}</b><span class="alias">${D.regra}</span></td><td>${esc(caminhoTxt(D.k))}${esc(D.extra)}</td></tr>`).join(''):'';
+  const linhas=ok?DESTINOS.map(D=>`<tr><td><b>${D.rot}</b><span class="alias">${D.regra}</span></td><td>${destOk(D.k)?esc(caminhoTxt(D.k))+esc(D.extra):'<span class="badge b-amber">Sem pasta</span> <span class="muted small">vai para Downloads</span>'}</td></tr>`).join(''):'';
   return `<div class="card"><h2>Pastas da rede deste computador</h2>
     <p class="lead">${FS_OK?'Onde cada arquivo é salvo a cada atualização. A configuração vale só para este computador e navegador.':'Este navegador não permite salvar nas pastas da rede. Use o Google Chrome ou o Microsoft Edge.'}</p>
     ${ok?`<p class="muted small" style="margin-top:0">Usuário deste computador: <b>${esc(c.operador)}</b> · ${redePronta()?'<span class="badge b-green">✓ Conectadas</span>':'<span class="badge b-amber">Aguardando autorização</span>'}</p>
@@ -1221,13 +1221,13 @@ function htmlPainelBackup(){
   if(!FS_OK) rede=`<div class="msg warn" style="margin:10px 0 0">Para salvar direto nas pastas da rede, abra o sistema no <b>Google Chrome</b> ou no <b>Microsoft Edge</b>. Neste navegador, os arquivos vão para a pasta Downloads.</div>`;
   else if(!redeConfigurada()) rede=`<div class="msg warn" style="margin:10px 0 0">As pastas da rede ainda não foram configuradas neste computador. Os arquivos vão para a pasta Downloads. <button class="btn sm" data-act="redeConfigurar">Configurar pastas da rede</button></div>`;
   else if(!redePronta()) rede=`<div class="msg warn" style="margin:10px 0 0">O navegador precisa da sua autorização para usar as pastas da rede nesta visita. <button class="btn sm" data-act="redeConectar">Conectar às pastas da rede</button></div>`;
-  else rede=`<div class="status-line" style="margin-bottom:0"><span class="badge b-green">✓ Pastas da rede conectadas</span><span class="muted">Backup em ${esc(caminhoTxt('bk'))}</span>
+  else rede=`<div class="status-line" style="margin-bottom:0"><span class="badge b-green">✓ Pastas da rede conectadas</span><span class="muted">${destOk('bk')?'Backup em '+esc(caminhoTxt('bk')):'Backup sem pasta na rede (vai para Downloads)'}</span>${DESTINOS.some(D=>!destOk(D.k))?' <button class="btn sm link" data-act="redeConfigurar">completar as pastas</button>':''}
       ${bkSess?`<span class="muted">· Ao abrir: ${esc(bkSess.acao)}${bkSess.arquivo?` (${esc(bkSess.arquivo)})`:''}</span>`:''}</div>`;
   return `<div class="card" style="border-color:${pend?'#E9D3A5':'var(--border-soft)'}">
     <div class="row" style="justify-content:space-between;align-items:center">
       <div style="flex:1;min-width:260px"><h2 style="margin:0">Dados e backup</h2>
         <p class="muted small" style="margin:4px 0 0">${redeConfigurada()?'O backup é salvo na rede a cada atualização e conferido sempre que o sistema é aberto.':'Os dados ficam só neste computador. Para outra pessoa ou outro computador continuar, use o backup.'}</p></div>
-      <div class="row" style="gap:8px">${redePronta()?`<button class="btn ghost" data-act="redeVerificar">Conferir backup da rede</button>`:''}<button class="btn ${pend?'':'ghost'}" data-act="bkExportar">${redePronta()?'Salvar backup na rede agora':'Baixar backup agora'}</button><button class="btn ghost" data-act="bkRestaurar">Restaurar de um arquivo</button></div>
+      <div class="row" style="gap:8px">${redePronta()&&destOk('bk')?`<button class="btn ghost" data-act="redeVerificar">Conferir backup da rede</button>`:''}<button class="btn ${pend?'':'ghost'}" data-act="bkExportar">${redePronta()&&destOk('bk')?'Salvar backup na rede agora':'Baixar backup agora'}</button><button class="btn ghost" data-act="bkRestaurar">Restaurar de um arquivo</button></div>
     </div>
     <div class="status-line" style="margin-bottom:0">
       <span>Dados deste computador alterados em <b>${fmtTs(S.alteradoEm)}</b></span><span class="muted">·</span>
@@ -1500,13 +1500,13 @@ function renderExpPlan(){
 }
 const nomePlan=()=>{ const h=hoje(); return `Planilha_de_Faltas_${h.slice(8)}_${h.slice(5,7)}_${h.slice(0,4)}`; };
 ACT.expPlanXlsx=()=>executar('Gerando o Excel…',async()=>{
-  const R=itensPlanilha(PLAN), buf=await gerarPlanilhaXlsx(R.finalP,R.finalS); baixar(buf,nomePlan()+'.xlsx',MIME_XLSX);
-  logar('Exportação',nomePlan()+'.xlsx',`${R.finalP.length} itens + ${R.finalS.length} suspensos`);
+  const R=itensPlanilha(PLAN), buf=await gerarPlanilhaXlsx(R.finalP,R.finalS), nm=nomeNumeradoLocal(nomePlan()+'.xlsx'); baixar(buf,nm,MIME_XLSX);
+  logar('Exportação',nm,`${R.finalP.length} itens + ${R.finalS.length} suspensos`);
   const f=await baixarComplementos(); salvar(); toast(f.length?`Gerados: Planilha, ${f.join(', ')}.`:'Excel gerado.');
 });
 ACT.expPlanPdf=()=>executar('Gerando o PDF…',async()=>{
-  const R=itensPlanilha(PLAN); libPDF(); const blob=gerarPlanilhaPDF(R.finalP,R.finalS); baixar(blob,nomePlan()+'.pdf');
-  logar('Exportação',nomePlan()+'.pdf',`${R.finalP.length} itens + ${R.finalS.length} suspensos`);
+  const R=itensPlanilha(PLAN); libPDF(); const blob=gerarPlanilhaPDF(R.finalP,R.finalS), nm=nomeNumeradoLocal(nomePlan()+'.pdf'); baixar(blob,nm);
+  logar('Exportação',nm,`${R.finalP.length} itens + ${R.finalS.length} suspensos`);
   const f=await baixarComplementos(); salvar(); toast(f.length?`Gerados: PDF, ${f.join(', ')}.`:'PDF gerado.');
 });
 const TEAL_ESCURO='FF31859C', AZUL_CLARO='FFB7DEE8', VERDE_CLARO='FFD7E4BD', NAVY_AVISO='FF002060';
@@ -1984,7 +1984,7 @@ function baixarBackup(){ const b=montarBackup(); baixar(b.blob,b.nome); return b
 const backupPendente=()=>!!S.alteradoEm && S.ultimoBackupAlteracao!==S.alteradoEm;
 ACT.bkExportar=async()=>{
   if(redeConfigurada()&&!redePronta()) await pedirPermissoes('Para salvar o backup na pasta da rede, libere o acesso abaixo.');
-  if(redePronta()){ const b=montarBackup(), r=(await salvarNaRede([{dest:'bk',rot:'Backup dos dados',nome:b.nome,modo:'novo',blob:b.blob}]))[0];
+  if(redePronta()&&destOk('bk')){ const b=montarBackup(), r=(await salvarNaRede([{dest:'bk',rot:'Backup dos dados',nome:b.nome,modo:'novo',blob:b.blob}]))[0];
     logar('Backup',r.nome,r.status==='salvo'?'salvo em '+r.pasta:'falhou: '+r.det); salvar(); renderAll();
     if(r.status==='salvo') return toast('Backup salvo na rede: '+r.nome);
     baixar(b.blob,b.nome); return toast('Não foi possível salvar na rede ('+r.det+'). O backup foi para Downloads.'); }
@@ -2054,6 +2054,7 @@ async function idbGet(k){ const db=await idbOpen(); return new Promise((res,rej)
 async function idbSet(k,v){ const db=await idbOpen(); return new Promise((res,rej)=>{ const t=db.transaction('kv','readwrite'); t.objectStore('kv').put(v,k); t.oncomplete=()=>{ res(); db.close(); }; t.onerror=()=>{ rej(t.error); db.close(); }; }); }
 const REDE={cfg:null, perm:{}, sessao:{backup:null}};
 const redeConfigurada=()=>!!(FS_OK&&REDE.cfg&&REDE.cfg.concluido);
+const destOk=k=>!!(redeConfigurada()&&REDE.cfg.dest&&REDE.cfg.dest[k]&&REDE.cfg.dest[k].ok);
 function raizesUsadas(){ const s={}; if(REDE.cfg&&REDE.cfg.dest) DESTINOS.forEach(d=>{ const x=REDE.cfg.dest[d.k]; if(x) s[x.raiz]=1; }); return Object.keys(s); }
 const redePronta=()=>redeConfigurada() && raizesUsadas().every(id=>REDE.perm[id]==='granted');
 async function permRaiz(id,pedir){
@@ -2072,14 +2073,20 @@ async function subdirCI(h,nome){
 async function resolverCI(h,segs){ const out=[]; for(const s of segs){ const x=await subdirCI(h,s); if(!x) return null; out.push(x[0]); h=x[1]; } return {h,segs:out}; }
 async function dirDe(k){ const d=REDE.cfg.dest[k], r=REDE.cfg.raizes[d.raiz]; let h=r.h; for(const s of d.segs) h=await h.getDirectoryHandle(s); return h; }
 /* Procura a pasta de destino dentro de uma unidade escolhida: primeiro o caminho esperado, depois uma busca nas subpastas. */
-async function procurarDestino(raiz,D,limite=700){
-  const alvo=[D.raiz,...D.segs].filter(Boolean), ult=norm(alvo.at(-1)), achados=[];
-  if(norm(raiz.h.name)===ult) achados.push([]);
-  for(let i=0;i<alvo.length&&!achados.length;i++){ if(i>0&&norm(raiz.h.name)!==norm(alvo[i-1])&&i!==alvo.length-D.segs.length) continue; const r=await resolverCI(raiz.h,alvo.slice(i)); if(r) achados.push(r.segs); }
+async function procurarDestino(raiz,D,limite=4000){
+  const alvo=[D.raiz,...D.segs].filter(Boolean), ult=norm(alvo.at(-1)), achados=[], chave=s=>s.join('/');
+  const add=s=>{ if(!achados.some(x=>chave(x)===chave(s))) achados.push(s); };
+  if(norm(raiz.h.name)===ult) add([]);
+  /* 1º: o caminho esperado a partir da pasta escolhida (ela pode ser a unidade, a NAF, a dados…) */
+  for(let i=0;i<alvo.length;i++){ const r=await resolverCI(raiz.h,alvo.slice(i)); if(r) add(r.segs); }
+  /* 2º: busca nas subpastas (até 6 níveis), mostrando o andamento */
   if(!achados.length){
     const fila=[[raiz.h,[]]]; let n=0;
-    while(fila.length&&n<limite){ const [h,segs]=fila.shift(); if(segs.length>=5) continue;
-      try{ for await (const [nome,c] of h.entries()){ if(c.kind!=='directory') continue; n++; const s2=[...segs,nome]; if(norm(nome)===ult) achados.push(s2); else fila.push([c,s2]); if(n>=limite) break; } }catch(e){}
+    while(fila.length&&n<limite&&!(WZ&&WZ.parar)){ const [h,segs]=fila.shift(); if(segs.length>=6) continue;
+      try{ for await (const [nome,c] of h.entries()){ if(c.kind!=='directory') continue; n++;
+        const s2=[...segs,nome]; if(norm(nome)===ult) add(s2); else fila.push([c,s2]);
+        if(WZ&&n%40===0){ WZ.progresso=`${n} pastas verificadas em ${raiz.nome}…`; desenharModal(true); }
+        if(n>=limite||(WZ&&WZ.parar)) break; } }catch(e){}
     }
   }
   const nota=s=>{ const full=[norm(raiz.h.name),...s.map(norm)]; let k=0; for(let i=1;i<=alvo.length&&i<=full.length;i++){ if(full[full.length-i]===norm(alvo[alvo.length-i])) k++; else break; } return k*10-s.length; };
@@ -2118,7 +2125,7 @@ ACT.redeConectar=async()=>{ const ok=await pedirPermissoes(); if(ok) verificarBa
 let WZ=null;
 function abrirAssistente(){
   const c=REDE.cfg||{};
-  WZ={operador:c.operador||'', raizes:{}, dest:{}, buscando:'', cands:{}};
+  WZ={operador:c.operador||'', raizes:{}, dest:{}, buscando:'', cands:{}, msg:'', progresso:'', parar:false};
   Object.entries(c.raizes||{}).forEach(([id,r])=>WZ.raizes[id]={...r});
   Object.entries(c.dest||{}).forEach(([k,v])=>WZ.dest[k]={...v});
   abrirModal(renderAssistente);
@@ -2133,21 +2140,23 @@ function renderAssistente(){
     <td><button class="btn sm link" data-act="wzRaizTirar" data-id="${id}">remover</button></td></tr>`).join('');
   const linhasD=DESTINOS.map(D=>{ const d=WZ.dest[D.k], cands=WZ.cands[D.k]||[];
     let sit;
-    if(WZ.buscando===D.k) sit='<span class="muted">Procurando…</span>';
+    if(WZ.buscando===D.k) sit=`<span class="muted">Procurando… ${esc(WZ.progresso||'')}</span> <button class="btn sm link" data-act="wzParar">parar a busca</button>`;
     else if(d&&d.ok) sit=`<span class="badge b-green">✓ Confirmada</span> <b>${esc(caminhoTxt(D.k,cfgTmp))}</b>${D.extra?`<span class="muted">${esc(D.extra)}</span>`:''}`;
     else if(d) sit=`<span class="badge b-amber">Confira</span> <b>${esc(caminhoTxt(D.k,cfgTmp))}</b>${D.extra?`<span class="muted">${esc(D.extra)}</span>`:''}
        ${cands.length>1?`<br><select data-chg="wzCand" data-k="${D.k}" style="margin-top:6px;max-width:460px">${cands.map((c,i)=>`<option value="${i}" ${c.raiz===d.raiz&&c.segs.join('/')===d.segs.join('/')?'selected':''}>${esc([WZ.raizes[c.raiz].nome,...c.segs].join(' › '))}</option>`).join('')}</select>`:''}`;
-    else sit=R.length?'<span class="badge b-red">Não encontrada</span> <span class="muted small">Escolha a pasta diretamente.</span>':'<span class="muted small">Escolha as unidades acima primeiro.</span>';
+    else sit=R.length?'<span class="badge b-red">Não encontrada</span> <span class="muted small">Clique em “Escolher a pasta” e vá até ela. Se ela não existir, escolha a pasta de cima: o sistema oferece criar o que falta.</span>':'<span class="muted small">Escolha as unidades acima, ou clique em “Escolher a pasta”.</span>';
     return `<tr><td class="name"><b>${D.rot}</b><span class="alias">Esperado: ${esc([D.raiz||'…',...D.segs].join(' › '))}${esc(D.extra)}</span><span class="alias">${D.regra}</span></td>
       <td>${sit}</td>
       <td style="white-space:nowrap">${d&&!d.ok?`<button class="btn sm" data-act="wzOk" data-k="${D.k}">Está certa</button> `:''}<button class="btn sm ghost" data-act="wzDireto" data-k="${D.k}">${d?'Escolher outra':'Escolher a pasta'}</button></td></tr>`; }).join('');
-  const prontos=DESTINOS.every(D=>WZ.dest[D.k]&&WZ.dest[D.k].ok);
+  const confirmadas=DESTINOS.filter(D=>WZ.dest[D.k]&&WZ.dest[D.k].ok), pendentes=DESTINOS.filter(D=>WZ.dest[D.k]&&!WZ.dest[D.k].ok), faltam=DESTINOS.filter(D=>!(WZ.dest[D.k]&&WZ.dest[D.k].ok));
+  const podeSalvar=confirmadas.length>0&&!WZ.buscando;
   return {titulo:'Pastas da rede deste computador',corpo:`
-    <p style="margin-top:0">Configure uma vez neste computador. Depois, a cada atualização, os arquivos são salvos direto nestas pastas.</p>
+    ${WZ.msg?`<div class="msg warn" style="margin-top:0">${WZ.msg} <button class="btn sm link" data-act="wzMsgOk">ok</button></div>`:''}
+    <p style="margin-top:0">Configure uma vez neste computador. Depois, a cada atualização, os arquivos são salvos direto nestas pastas. Pode salvar mesmo com alguma pasta faltando: os arquivos dela vão para a pasta Downloads até você completar.</p>
     <h3>1. Seu nome</h3>
     <div class="field" style="max-width:320px"><input type="text" data-inp="wzOp" value="${esc(WZ.operador)}" placeholder="Nome de quem usa este computador"></div>
     <h3>2. Unidades de rede</h3>
-    <p class="muted small" style="margin-top:0">Clique e escolha a unidade (ou a pasta) DADOSNAF e depois a ARQUIVOSNAF. O sistema procura sozinho as pastas de destino dentro delas. O endereço de rede é opcional: serve para o botão “Abrir pasta”.</p>
+    <p class="muted small" style="margin-top:0">Clique e escolha a unidade (ou a pasta) DADOSNAF e depois a ARQUIVOSNAF. O sistema procura sozinho as pastas de destino dentro delas. <b>Se o navegador não deixar escolher a unidade inteira</b>, entre nela e escolha uma pasta de dentro (por exemplo <b>NAF</b> ou <b>dados</b>). O endereço de rede é opcional: serve para o botão “Abrir pasta”.</p>
     <div class="row" style="margin-bottom:10px;gap:8px">
       <button class="btn ${temD?'ghost':''}" data-act="wzRaiz" data-nome="DADOSNAF">${temD?'✓ ':''}Escolher DADOSNAF</button>
       <button class="btn ${temA?'ghost':''}" data-act="wzRaiz" data-nome="ARQUIVOSNAF">${temA?'✓ ':''}Escolher ARQUIVOSNAF</button>
@@ -2156,18 +2165,29 @@ function renderAssistente(){
     </div>
     ${R.length?`<div class="tbl-wrap"><table class="t"><tbody>${linhasR}</tbody></table></div>`:''}
     <h3>3. Confirme cada pasta</h3>
+    <p class="muted small" style="margin-top:0">Confira o caminho e clique em “Está certa”. Se estiver errado ou não for encontrado, clique em “Escolher a pasta” e navegue direto até ela.${pendentes.length>1?` <button class="btn sm" data-act="wzOkTodas">Confirmar as ${pendentes.length} encontradas</button>`:''}</p>
     <div class="tbl-wrap" style="max-height:none"><table class="t"><thead><tr><th>Arquivo</th><th>Pasta encontrada</th><th></th></tr></thead><tbody>${linhasD}</tbody></table></div>`,
-    rodape:`<span class="spacer">${prontos?(WZ.operador.trim()?'Tudo confirmado.':'Falta informar seu nome.'):'Confirme as 4 pastas para concluir.'}</span>
-      <button class="btn ghost" data-act="wzPular">${REDE.cfg&&REDE.cfg.concluido?'Cancelar':'Agora não'}</button><button class="btn" data-act="wzSalvar" ${prontos?'':'disabled'}>Salvar configuração</button>`};
+    rodape:`<span class="spacer">${WZ.buscando?'Aguarde a busca terminar.':!confirmadas.length?'Confirme pelo menos uma pasta para salvar.':faltam.length?`${confirmadas.length} de 4 confirmadas. Sem pasta (vai para Downloads): ${faltam.map(D=>D.rot).join(', ')}.`:'As 4 pastas estão confirmadas.'}</span>
+      <button class="btn ghost" data-act="wzPular">${REDE.cfg&&REDE.cfg.concluido?'Cancelar':'Agora não'}</button><button class="btn" data-act="wzSalvar" ${podeSalvar?'':'disabled'}>Salvar configuração</button>`};
 }
-CHG.wzOp=t=>{ WZ.operador=t.value; const s=$('#modal footer .spacer'); if(s&&DESTINOS.every(D=>WZ.dest[D.k]&&WZ.dest[D.k].ok)) s.textContent=t.value.trim()?'Tudo confirmado.':'Falta informar seu nome.'; };
+CHG.wzOp=t=>{ WZ.operador=t.value; };
+ACT.wzMsgOk=()=>{ WZ.msg=''; desenharModal(true); };
+ACT.wzParar=()=>{ WZ.parar=true; };
+ACT.wzOkTodas=()=>{ DESTINOS.forEach(D=>{ if(WZ.dest[D.k]) WZ.dest[D.k].ok=true; }); desenharModal(true); };
 CHG.wzUnc=t=>{ const r=WZ.raizes[t.dataset.id]; if(r) r.unc=t.value.trim(); };
 CHG.wzCand=t=>{ const c=WZ.cands[t.dataset.k][+t.value]; WZ.dest[t.dataset.k]={raiz:c.raiz,segs:c.segs,ok:false}; desenharModal(true); };
 ACT.wzOk=b=>{ WZ.dest[b.dataset.k].ok=true; desenharModal(true); };
 ACT.wzRaizTirar=b=>{ const id=b.dataset.id; delete WZ.raizes[id]; Object.keys(WZ.dest).forEach(k=>{ if(WZ.dest[k].raiz===id) delete WZ.dest[k]; }); desenharModal(true); };
 async function escolherPasta(idPicker){
   try{ return await window.showDirectoryPicker({id:idPicker,mode:'readwrite'}); }
-  catch(e){ if(e.name!=='AbortError') toast('Não foi possível usar essa pasta: '+e.message); return null; }
+  catch(e){
+    if(e.name==='AbortError') return null;
+    const m=(e.name==='SecurityError'||e.name==='NotAllowedError')
+      ?'O navegador não permitiu usar essa pasta (ele bloqueia a raiz de unidades e pastas do sistema, ou o acesso foi negado). Entre na unidade e escolha uma pasta de dentro, por exemplo NAF ou dados, e clique em “Permitir” quando o navegador perguntar.'
+      :'Não foi possível usar essa pasta: '+esc(e.message);
+    if(WZ&&MODAL){ WZ.msg=m; desenharModal(true); } else toast(m.replace(/<[^>]+>/g,''));
+    return null;
+  }
 }
 async function raizJaExiste(h){ for(const [id,r] of Object.entries(WZ.raizes)){ try{ if(await r.h.isSameEntry(h)) return id; }catch(e){} } return null; }
 ACT.wzRaiz=async b=>{
@@ -2177,44 +2197,71 @@ ACT.wzRaiz=async b=>{
 };
 ACT.wzProcurar=()=>wzProcurar(true);
 async function wzProcurar(tudo){
+  WZ.parar=false; WZ.msg='';
   for(const D of DESTINOS){
     if(!tudo&&WZ.dest[D.k]&&WZ.dest[D.k].ok) continue;
-    WZ.buscando=D.k; desenharModal(true);
+    if(WZ.parar) break;
+    WZ.buscando=D.k; WZ.progresso=''; desenharModal(true);
     const cands=[];
     const ordem=Object.entries(WZ.raizes).sort(([,a],[,b])=>(D.raiz&&norm(b.nome).includes(norm(D.raiz))?1:0)-(D.raiz&&norm(a.nome).includes(norm(D.raiz))?1:0));
     for(const [id,r] of ordem){ try{ (await procurarDestino(r,D)).forEach(x=>cands.push({raiz:id,segs:x.segs,nota:x.nota+(D.raiz&&norm(r.nome).includes(norm(D.raiz))?5:0)})); }catch(e){} }
     cands.sort((a,b)=>b.nota-a.nota); WZ.cands[D.k]=cands.slice(0,8);
     if(cands.length&&!(WZ.dest[D.k]&&WZ.dest[D.k].ok)) WZ.dest[D.k]={raiz:cands[0].raiz,segs:cands[0].segs,ok:false};
   }
-  WZ.buscando=''; desenharModal(true);
+  WZ.buscando=''; WZ.progresso='';
+  const nao=DESTINOS.filter(D=>!WZ.dest[D.k]);
+  if(WZ.parar) WZ.msg='Busca interrompida. Escolha as pastas que faltam diretamente.';
+  else if(nao.length) WZ.msg=`Não encontrei: <b>${nao.map(D=>D.rot).join(', ')}</b>. Clique em “Escolher a pasta” na linha correspondente e vá até ela (ou até a pasta de cima, se ela ainda não existir).`;
+  WZ.parar=false; desenharModal(true);
 }
 ACT.wzDireto=async b=>{
   const D=DEST(b.dataset.k), h=await escolherPasta('naf-dest-'+D.k); if(!h) return;
   let id=await raizJaExiste(h); if(!id){ id='d'+Date.now(); WZ.raizes[id]={h,nome:h.name,unc:''}; }
-  WZ.dest[D.k]={raiz:id,segs:[],ok:false}; WZ.cands[D.k]=[];
-  if(norm(h.name)!==norm(D.segs.at(-1))) toast(`Atenção: a pasta escolhida se chama “${h.name}”, e o esperado era “${D.segs.at(-1)}”. Confira antes de confirmar.`);
-  desenharModal(true);
+  const alvo=[D.raiz,...D.segs].filter(Boolean); let j=-1; alvo.forEach((x,i)=>{ if(norm(x)===norm(h.name)) j=i; });
+  let segs=[]; WZ.msg='';
+  if(j!==alvo.length-1){
+    let r=j>=0?await resolverCI(h,alvo.slice(j+1)):null;
+    if(!r){ WZ.buscando=D.k; desenharModal(true); const c=await procurarDestino(WZ.raizes[id],D,1500); WZ.buscando=''; if(c.length) r={segs:c[0].segs}; }
+    if(r) segs=r.segs;
+    else if(j>=0){
+      const falta=alvo.slice(j+1);
+      const ok=await perguntar({titulo:'Criar a pasta que falta?',html:`<p style="margin-top:0">Dentro de <b>${esc(h.name)}</b> não existe <b>${esc(falta.join(' › '))}</b>.</p><p>Criar agora? Ela vai ficar em: <b>${esc([h.name,...falta].join(' › '))}</b></p>`,ok:'Criar pasta'});
+      abrirModal(renderAssistente);
+      if(!ok) return;
+      try{ let x=h; for(const s1 of falta) x=await x.getDirectoryHandle(s1,{create:true}); segs=falta; logar('Pastas da rede',[h.name,...falta].join(' › '),'pasta criada'); }
+      catch(e){ WZ.msg='Não foi possível criar a pasta: '+esc(msgErroArq(e)); desenharModal(true); return; }
+    }
+    else WZ.msg=`A pasta escolhida se chama “${esc(h.name)}”, e o esperado era “${esc(alvo.at(-1))}”. Ela foi aceita assim mesmo; se estiver errada, clique em “Escolher outra”.`;
+  }
+  WZ.dest[D.k]={raiz:id,segs,ok:true}; WZ.cands[D.k]=[]; desenharModal(true);
 };
 ACT.wzPular=async()=>{ if(!(REDE.cfg&&REDE.cfg.concluido)){ REDE.cfg={...(REDE.cfg||{}),pulado:true}; try{ await idbSet('cfg',REDE.cfg); }catch(e){} } fecharModal(); renderAll(); };
 ACT.wzSalvar=async()=>{
   const iOp=$('[data-inp="wzOp"]'); if(iOp) WZ.operador=iOp.value;
   $$('[data-inp="wzUnc"]').forEach(i=>{ const r=WZ.raizes[i.dataset.id]; if(r) r.unc=i.value.trim(); });
-  if(!WZ.operador.trim()){ toast('Informe seu nome.'); const i=$('[data-inp="wzOp"]'); if(i) i.focus(); return; }
-  const usadas=new Set(Object.values(WZ.dest).map(d=>d.raiz)), raizes={};
-  usadas.forEach(id=>raizes[id]=WZ.raizes[id]);
-  REDE.cfg={operador:WZ.operador.trim(),raizes,dest:WZ.dest,concluido:true,em:new Date().toISOString()};
+  if(!WZ.operador.trim()){ WZ.msg='Informe seu nome no item 1.'; desenharModal(false); const i=$('[data-inp="wzOp"]'); if(i) i.focus(); return; }
+  const dest={}; DESTINOS.forEach(D=>{ const d=WZ.dest[D.k]; if(d&&d.ok) dest[D.k]={...d}; });
+  if(!Object.keys(dest).length){ WZ.msg='Confirme pelo menos uma pasta.'; return desenharModal(true); }
+  const raizes={}; Object.values(dest).forEach(d=>raizes[d.raiz]=WZ.raizes[d.raiz]);
+  REDE.cfg={operador:WZ.operador.trim(),raizes,dest,concluido:true,em:new Date().toISOString()};
   try{ await idbSet('cfg',REDE.cfg); }catch(e){ return modalMsg('Não foi possível guardar a configuração',`<p>${esc(e.message)}</p>`); }
   for(const id of raizesUsadas()) await permRaiz(id,false);
   const a=autoCfg(); ['plan','pdf','bk'].forEach(k=>a[k]=true); a.cons=false; a.ind=false; salvar();
   try{ localStorage.setItem('controleFaltas.resp',REDE.cfg.operador); }catch(e){}
   logar('Pastas da rede','',`configuradas por ${REDE.cfg.operador}`);
-  fecharModal(); renderAll(); toast('Pastas da rede configuradas.');
+  const faltam=DESTINOS.filter(D=>!dest[D.k]);
+  fecharModal(); renderAll(); toast(faltam.length?`Configuração salva. Ainda sem pasta (vão para Downloads): ${faltam.map(D=>D.rot).join(', ')}.`:'Pastas da rede configuradas.');
   verificarBackupRede(true);
 };
 
 /* ---- gravação ---- */
 async function gravarArq(dirH,nome,blob){ const fh=await dirH.getFileHandle(nome,{create:true}); const w=await fh.createWritable(); await w.write(blob); await w.close(); }
 async function arqExiste(dirH,nome){ try{ return await (await dirH.getFileHandle(nome)).getFile(); }catch(e){ return null; } }
+/* Versões _1, _2…: na rede, conta pelo que já existe na pasta; nos Downloads, por um contador deste computador. */
+function contVersoes(){ try{ return JSON.parse(localStorage.getItem('controleFaltas.versoes')||'{}'); }catch(e){ return {}; } }
+function guardarVersoes(m){ const ks=Object.keys(m); if(ks.length>80) ks.slice(0,ks.length-80).forEach(k=>delete m[k]); try{ localStorage.setItem('controleFaltas.versoes',JSON.stringify(m)); }catch(e){} }
+function registrarVersao(nome,n){ const m=contVersoes(); m[nome]=Math.max(m[nome]||0,n); guardarVersoes(m); }
+function nomeNumeradoLocal(nome){ const i=nome.lastIndexOf('.'), m=contVersoes(), n=(m[nome]||0)+1; m[nome]=n; guardarVersoes(m); return `${nome.slice(0,i)}_${n}${nome.slice(i)}`; }
 async function proximoNumero(dirH,base,ext){ let max=0; const re=new RegExp('^'+escRe(base)+'_(\\d+)\\.'+escRe(ext)+'$','i'); for await (const [n] of dirH.entries()){ const m=n.match(re); if(m) max=Math.max(max,+m[1]); } return max+1; }
 function msgErroArq(e){
   const n=e&&e.name;
@@ -2261,7 +2308,7 @@ async function salvarNaRede(arqs){
       if(a.dest==='plan'){ const x=await pastaAnoMes(dir); if(!x){ r.status='não salvo'; r.det='A pasta do mês não foi criada.'; res.push(r); continue; } dir=x.h; extra=x.segs; }
       r.pasta=caminhoTxt(a.dest)+(extra.length?' › '+extra.join(' › '):''); r.unc=uncDe(a.dest,extra); r.dirH=dir;
       let nome=a.nome;
-      if(a.modo==='numerar'){ const i=nome.lastIndexOf('.'), base=nome.slice(0,i), ext=nome.slice(i+1); nome=`${base}_${await proximoNumero(dir,base,ext)}.${ext}`; }
+      if(a.modo==='numerar'){ const i=nome.lastIndexOf('.'), base=nome.slice(0,i), ext=nome.slice(i+1), n=await proximoNumero(dir,base,ext); registrarVersao(nome,n); nome=`${base}_${n}.${ext}`; }
       if(a.modo==='novo'&&await arqExiste(dir,nome)){ const i=nome.lastIndexOf('.'), base=nome.slice(0,i), ext=nome.slice(i+1); let n=2; while(await arqExiste(dir,`${base}_${n}.${ext}`)) n++; nome=`${base}_${n}.${ext}`; }
       if(a.modo==='substituir'){
         const f=await arqExiste(dir,nome);
@@ -2279,7 +2326,7 @@ async function salvarNaRede(arqs){
 
 /* ---- backup da rede: conferido e importado ao abrir o sistema ---- */
 async function verificarBackupRede(avisar){
-  if(!redePronta()) return;
+  if(!redePronta()||!destOk('bk')) return;
   let melhor=null;
   try{
     const dir=await dirDe('bk');
@@ -2392,9 +2439,11 @@ async function gerarAutomaticosCSV(ctx){
     if(a.cons) arqs.push({dest:'anual',rot:'Consolidado',nome:`Med_em_falta_Consolidado_${ano}.xlsx`,modo:'substituir',blob:new Blob([await gerarConsolidado(ano)],{type:MIME_XLSX})});
     if(a.ind){ const r=await gerarIndicador(ano); arqs.push({dest:'anual',rot:'Indicador de Falta',nome:`Indicador_de_Falta_${ano}.xlsx`,modo:'substituir',blob:new Blob([r.buf],{type:MIME_XLSX})}); }
     const aud=novaAuditoria(ctx), rede=redePronta(); aud.modo=rede?'rede':'downloads';
-    let res=[];
-    if(rede){ toast('Salvando os arquivos nas pastas da rede…'); res=await salvarNaRede(arqs); }
-    else { for(const x of arqs){ if(res.length) await espera(700); baixar(x.blob,x.nome); res.push({rot:x.rot,nome:x.nome,pasta:'Downloads deste computador',status:'baixado',det:'',blob:x.blob}); } }
+    let res=[], baixados=0;
+    const paraDownloads=async x=>{ const nome=x.modo==='numerar'?nomeNumeradoLocal(x.nome):x.nome; if(baixados++) await espera(700); baixar(x.blob,nome);
+      return {rot:x.rot,nome,pasta:'Downloads deste computador',status:'baixado',det:rede?'Esta pasta ainda não foi configurada na rede.':'',blob:x.blob}; };
+    if(rede) toast('Salvando os arquivos nas pastas da rede…');
+    for(const x of arqs){ if(rede&&destOk(x.dest)) res.push(...await salvarNaRede([x])); else res.push(await paraDownloads(x)); }
     const limpa=r=>({rot:r.rot,nome:r.nome,pasta:r.pasta,status:r.status,det:r.det});
     aud.arquivos=res.map(limpa);
     S.ultimaAuditoria=aud.iso;
@@ -2402,11 +2451,11 @@ async function gerarAutomaticosCSV(ctx){
     logar('Atualização do dia',ctx.csv?ctx.csv.arquivo:'',`${res.filter(r=>r.status==='salvo'||r.status==='baixado').length} de ${res.length} arquivos ${rede?'salvos na rede':'baixados'} · responsável: ${aud.resp||'—'}`);
     if(a.bk){
       const b=montarBackup();
-      if(rede){ const rb=await salvarNaRede([{dest:'bk',rot:'Backup dos dados',nome:b.nome,modo:'novo',blob:b.blob}]); res.push(...rb); }
-      else { await espera(700); baixar(b.blob,b.nome); res.push({rot:'Backup dos dados',nome:b.nome,pasta:'Downloads deste computador',status:'baixado',det:'',blob:b.blob}); }
+      if(rede&&destOk('bk')){ const rb=await salvarNaRede([{dest:'bk',rot:'Backup dos dados',nome:b.nome,modo:'novo',blob:b.blob}]); res.push(...rb); }
+      else res.push(await paraDownloads({rot:'Backup dos dados',nome:b.nome,modo:'novo',blob:b.blob}));
       aud.arquivos=res.map(limpa);
     }
-    if(rede){
+    if(rede&&destOk('bk')){
       const nomeAud=`auditoria_${aud.iso.slice(0,10)}_${pad(new Date().getHours())}h${pad(new Date().getMinutes())}.html`;
       aud.arquivos.push({rot:'Relatório de auditoria',nome:nomeAud,pasta:caminhoTxt('bk'),status:'salvo',det:''});
       const ra=await salvarNaRede([{dest:'bk',rot:'Relatório de auditoria',nome:nomeAud,modo:'novo',blob:new Blob([docAuditoria(aud)],{type:'text/html'})}]);
@@ -2415,7 +2464,7 @@ async function gerarAutomaticosCSV(ctx){
     }
     S.auditorias[0]=aud; salvar(); renderAll();
     await abrirAuditoria(aud,res);
-    if(rede) AUD.audArq=res.find(r=>r.rot==='Relatório de auditoria');
+    if(rede&&destOk('bk')) AUD.audArq=res.find(r=>r.rot==='Relatório de auditoria');
   }catch(err){ console.error(err); modalMsg('Faltas atualizadas, mas os arquivos não foram gerados',`<p>${esc(err.message||err)}</p><p class="muted small">Os dados foram salvos. Gere os arquivos em 2 · Faltas e consultas → Gerar arquivos de novo.</p>`); }
 }
 
