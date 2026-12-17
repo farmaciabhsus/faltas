@@ -2257,7 +2257,18 @@ ACT.wzSalvar=async()=>{
 };
 
 /* ---- gravação ---- */
-async function gravarArq(dirH,nome,blob){ const fh=await dirH.getFileHandle(nome,{create:true}); const w=await fh.createWritable(); await w.write(blob); await w.close(); }
+/* Grava o arquivo. Se a rede ou o antivírus travar o arquivo por alguns segundos, tenta de novo sozinho (3 tentativas). */
+async function gravarArq(dirH,nome,blob){
+  let ult; const existia=!!(await arqExiste(dirH,nome));
+  for(const pausa of [0,1500,4000]){
+    if(pausa) await espera(pausa);
+    let w=null;
+    try{ const fh=await dirH.getFileHandle(nome,{create:true}); w=await fh.createWritable(); await w.write(blob); await w.close(); return; }
+    catch(e){ ult=e; try{ if(w) await w.abort(); }catch(x){} if(!['NoModificationAllowedError','InvalidStateError','AbortError'].includes(e.name)) break; }
+  }
+  if(!existia){ try{ const f=await arqExiste(dirH,nome); if(f&&f.size===0) await dirH.removeEntry(nome); }catch(x){} } // não deixa arquivo vazio para trás
+  throw ult;
+}
 async function arqExiste(dirH,nome){ try{ return await (await dirH.getFileHandle(nome)).getFile(); }catch(e){ return null; } }
 /* Versões _1, _2…: na rede, conta pelo que já existe na pasta; nos Downloads, por um contador deste computador. */
 function contVersoes(){ try{ return JSON.parse(localStorage.getItem('controleFaltas.versoes')||'{}'); }catch(e){ return {}; } }
@@ -2270,10 +2281,10 @@ function msgErroArq(e,substituindo){
   if(n==='ConfigError') return e.message;
   if(n==='NoModificationAllowedError'||n==='InvalidStateError') return substituindo
     ? 'O arquivo está aberto no Excel em algum computador, e o Windows não deixa substituir um arquivo aberto. Peça para quem estiver com ele aberto fechar o Excel e clique em “Tentar salvar de novo”. ('+n+')'
-    : 'A pasta da rede não aceitou a gravação. Clique em “Tentar salvar de novo”; se continuar, confira se você tem permissão para gravar nesta pasta no Explorador de Arquivos. ('+n+')';
+    : 'A pasta da rede não aceitou a gravação, mesmo depois de 3 tentativas (o antivírus ou a rede podem ter travado o arquivo novo). Clique em “Tentar salvar de novo”; se continuar, confira se você tem permissão para gravar nesta pasta no Explorador de Arquivos. ('+n+(e.message?': '+e.message:'')+')';
   if(n==='NotAllowedError'||n==='SecurityError') return 'Sem permissão para gravar nesta pasta.';
   if(n==='NotFoundError') return 'Pasta não encontrada (foi renomeada ou movida?). Revise em Configurações → Pastas da rede.';
-  return (e&&e.message)||String(e);
+  return ((e&&e.message)||String(e))+(n?` (${n})`:'');
 }
 async function achaSubdir(h,teste){ for await (const [n,c] of h.entries()){ if(c.kind==='directory'&&teste(n)) return [n,c]; } return null; }
 function moldeMes(nome){
@@ -2369,7 +2380,7 @@ async function salvarNaRede(arqs){
           if(!ok){ r.nome=nome; r.status='mantido'; r.det=`A versão anterior (de ${quando}) foi mantida, por escolha do usuário.`; res.push(r); continue; }
           r.det=`Substituiu a versão de ${quando}.`; substituindo=true; }
       }
-      await gravarArq(dir,nome,a.blob); r.nome=nome; r.status='salvo';
+      r.nome=nome; await gravarArq(dir,nome,a.blob); r.status='salvo';
     }catch(e){ console.error(e); r.status='falhou'; r.det=msgErroArq(e,substituindo); }
     res.push(r);
   }
@@ -2425,6 +2436,35 @@ function htmlAuditoria(a){
   ${tab(['Arquivo','Nome','Pasta','Situação'],a.arquivos.map(f=>[esc(f.rot),`<b>${esc(f.nome)}</b>`,esc(f.pasta||'—'),`<span class="badge ${BADGE_ST[f.status]||'b-gray'}">${esc(f.status)}</span>${f.det?`<br><span class="muted small">${esc(f.det)}</span>`:''}`]))}
   ${a.confirmacao?`<h3>5. Conferência do usuário</h3><p>${a.confirmacao.ok?'✓ Arquivos conferidos e corretos':'⚠ Problema informado'} — ${esc(fmtTs(a.confirmacao.em))}${a.confirmacao.nota?`: ${esc(a.confirmacao.nota)}`:''}</p>`:''}`;
 }
+/* Relatório de auditoria em PDF (é o arquivo salvo na pasta de Backup) */
+function pdfAuditoria(a){
+  const {jsPDF}=window.jspdf, doc=new jsPDF({unit:'mm',format:'a4'}), d=a.dif||{novos:[],enc:[],fora:[],criados:[],vinc:[],cont:0};
+  let y=16; const ML=14, W=182;
+  const txt=(t,tam=9.5,neg=false,cor=[43,51,36])=>{ doc.setFont('helvetica',neg?'bold':'normal'); doc.setFontSize(tam); doc.setTextColor(...cor);
+    doc.splitTextToSize(String(t),W).forEach(l=>{ if(y>282){ doc.addPage(); y=16; } doc.text(l,ML,y); y+=tam*0.45; }); y+=1.2; };
+  const tit=t=>{ y+=2; txt(t,11.5,true,[47,110,92]); };
+  const tab=(cab,linhas)=>{ if(!linhas.length) return txt('Nenhum.',9,false,[90,99,80]);
+    doc.autoTable({startY:y,head:[cab],body:linhas,margin:{left:ML,right:ML},theme:'grid',styles:{fontSize:8.5,cellPadding:1.4,overflow:'linebreak'},headStyles:{fillColor:[238,241,230],textColor:[43,51,36]}});
+    y=doc.lastAutoTable.finalY+4; };
+  txt('Relatório de auditoria — Controle de faltas de medicamentos',14,true,[47,110,92]); y+=1;
+  txt(`Data e hora: ${a.ts}   ·   Responsável: ${a.resp||'—'}${a.computador&&a.computador!==a.resp?`   ·   Computador de: ${a.computador}`:''}   ·   Destino: ${a.modo==='rede'?'pastas da rede':'pasta Downloads'}`);
+  const bk=a.backupAoAbrir;
+  tit('1. Backup ao abrir o sistema');
+  txt(bk?`${fmtTs(bk.em)}: ${bk.acao}${bk.arquivo?` — ${bk.arquivo}`:''}${bk.antes?` (antes: ${bk.antes.meds} medicamentos e ${bk.antes.eps} faltas; depois: ${bk.depois.meds} e ${bk.depois.eps})`:''}`:'Não houve conferência do backup da rede nesta sessão.');
+  tit('2. Lista do SIGAF aplicada');
+  txt(a.csv?`Arquivo ${a.csv.arquivo}${a.csv.dataLista?` · lista de ${fmtBR(a.csv.dataLista)}`:''} · data de lançamento ${fmtBR(a.csv.dataLanc)} · ${a.csv.total} totalmente desabastecidos`:'—');
+  tit('3. Dados alterados');
+  txt(`Entraram em falta (${d.novos.length})`,9.5,true); tab(['Medicamento','Início','Motivo'],d.novos.map(x=>[x.nome,fmtBR(x.ini),x.motivo]));
+  txt(`Faltas encerradas (${d.enc.length})`,9.5,true); tab(['Medicamento','Em falta desde','Último dia em falta'],d.enc.map(x=>[x.nome,fmtBR(x.ini),fmtBR(x.fim)]));
+  txt(`Continuam em falta: ${d.cont}${d.fora.length?`   ·   Saíram da planilha, mas seguem em falta: ${d.fora.join(', ')}`:''}`);
+  if(d.criados.length) txt(`Cadastrados como novos: ${d.criados.join(', ')}`);
+  if(d.vinc.length) txt(`Nomes do SIGAF vinculados: ${d.vinc.map(v=>`${v.csv} → ${v.med}`).join('; ')}`);
+  txt(`Outras alterações desde a atualização anterior (${a.outras.length})`,9.5,true); tab(['Quando','O quê','Item','Detalhe'],a.outras.map(l=>[l.ts,l.tipo,l.arquivo,l.resumo]));
+  tit('4. Arquivos exportados');
+  tab(['Arquivo','Nome','Pasta','Situação'],a.arquivos.map(f=>[f.rot,f.nome,f.pasta||'—',f.status+(f.det?' — '+f.det:'')]));
+  if(a.confirmacao){ tit('5. Conferência do usuário'); txt(`${a.confirmacao.ok?'Arquivos conferidos e corretos':'Problema informado'} — ${fmtTs(a.confirmacao.em)}${a.confirmacao.nota?`: ${a.confirmacao.nota}`:''}`); }
+  return doc.output('blob');
+}
 function docAuditoria(a){
   return `<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8"><title>Auditoria ${esc(a.ts)}</title><style>body{font-family:Segoe UI,Arial,sans-serif;color:#2B3324;max-width:900px;margin:24px auto;padding:0 16px;font-size:14px}h1{font-size:20px}h3{font-size:15px;margin:22px 0 6px;border-bottom:1px solid #DCE3CC;padding-bottom:4px}table{border-collapse:collapse;width:100%;font-size:13px;margin:4px 0 10px}th,td{border:1px solid #DCE3CC;padding:5px 8px;text-align:left;vertical-align:top}th{background:#EEF1E6}.badge{padding:1px 8px;border-radius:9px;font-size:11.5px;font-weight:700;background:#EEF1E6}.b-green{background:#E6F2E9;color:#2F6E5C}.b-red{background:#FBEAE7;color:#B3261E}.b-amber{background:#FBF3E3;color:#B9852E}.b-blue{background:#E7F0F6;color:#3E7CA6}.muted{color:#5A6350}.small{font-size:12px}</style></head><body><h1>Relatório de auditoria — Controle de faltas de medicamentos</h1>${htmlAuditoria(a)}</body></html>`;
 }
@@ -2475,8 +2515,8 @@ ACT.audRetentar=async b=>{
 };
 ACT.audBaixar=b=>{ const r=AUD.res[+b.dataset.i]; if(r&&r.blob) baixar(r.blob,r.nome); };
 ACT.audSalvarComo=async b=>{ const r=AUD.res[+b.dataset.i]; if(!r||!r.blob) return; try{ const fh=await window.showSaveFilePicker({suggestedName:r.nome,id:'naf-salvar-como'}); const w=await fh.createWritable(); await w.write(r.blob); await w.close(); toast('Cópia salva: '+fh.name); logar('Cópia salva',fh.name,r.rot); salvar(); }catch(e){ if(e.name!=='AbortError') toast(msgErroArq(e)); } };
-ACT.audDoc=()=>{ const a=AUD.a; baixar(new Blob([docAuditoria(a)],{type:'text/html'}),`auditoria_${a.iso.slice(0,16).replace('T','_').replace(':','h')}.html`); };
-async function regravarAuditoria(a){ const r=AUD&&AUD.audArq; if(r&&r.dirH){ try{ await gravarArq(r.dirH,r.nome,new Blob([docAuditoria(a)],{type:'text/html'})); }catch(e){} } }
+ACT.audDoc=()=>{ const a=AUD.a; libPDF(); baixar(pdfAuditoria(a),`auditoria_${a.iso.slice(0,16).replace('T','_').replace(':','h')}.pdf`); };
+async function regravarAuditoria(a){ const r=AUD&&AUD.audArq; if(r&&r.dirH&&r.status==='salvo'){ try{ await gravarArq(r.dirH,r.nome,pdfAuditoria(a)); }catch(e){} } }
 function guardarConfirmacao(a){ const x=(S.auditorias||[]).find(y=>y.id===a.id); if(x) x.confirmacao=a.confirmacao; salvar(); }
 ACT.audOk=async()=>{ const a=AUD.a; a.confirmacao={ok:true,em:new Date().toISOString(),por:a.resp}; logar('Auditoria conferida','',`${a.resp||''}: arquivos corretos`); guardarConfirmacao(a); desenharModal(true); await regravarAuditoria(a); toast('Conferência registrada.'); };
 ACT.audProblema=async()=>{
@@ -2519,11 +2559,10 @@ async function gerarAutomaticosCSV(ctx){
       aud.arquivos=res.map(limpa);
     }
     if(rede&&destOk('bk')){
-      const nomeAud=`auditoria_${aud.iso.slice(0,10)}_${pad(new Date().getHours())}h${pad(new Date().getMinutes())}.html`;
+      const nomeAud=`auditoria_${aud.iso.slice(0,10)}_${pad(new Date().getHours())}h${pad(new Date().getMinutes())}.pdf`;
       aud.arquivos.push({rot:'Relatório de auditoria',nome:nomeAud,pasta:caminhoTxt('bk'),status:'salvo',det:''});
-      const ra=await salvarNaRede([{dest:'bk',rot:'Relatório de auditoria',nome:nomeAud,modo:'novo',blob:new Blob([docAuditoria(aud)],{type:'text/html'})}]);
+      const ra=await salvarNaRede([{dest:'bk',rot:'Relatório de auditoria',nome:nomeAud,modo:'novo',blob:pdfAuditoria(aud)}]);
       aud.arquivos[aud.arquivos.length-1]=limpa(ra[0]); res.push(ra[0]);
-      if(ra[0].status!=='salvo') await gravarArq(ra[0].dirH||await dirDe('bk'),nomeAud,new Blob([docAuditoria(aud)],{type:'text/html'})).catch(()=>{});
     }
     S.auditorias[0]=aud; salvar(); renderAll();
     await abrirAuditoria(aud,res);
