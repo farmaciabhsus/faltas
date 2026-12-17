@@ -2265,10 +2265,12 @@ function guardarVersoes(m){ const ks=Object.keys(m); if(ks.length>80) ks.slice(0
 function registrarVersao(nome,n){ const m=contVersoes(); m[nome]=Math.max(m[nome]||0,n); guardarVersoes(m); }
 function nomeNumeradoLocal(nome){ const i=nome.lastIndexOf('.'), m=contVersoes(), n=(m[nome]||0)+1; m[nome]=n; guardarVersoes(m); return `${nome.slice(0,i)}_${n}${nome.slice(i)}`; }
 async function proximoNumero(dirH,base,ext){ let max=0; const re=new RegExp('^'+escRe(base)+'_(\\d+)\\.'+escRe(ext)+'$','i'); for await (const [n] of dirH.entries()){ const m=n.match(re); if(m) max=Math.max(max,+m[1]); } return max+1; }
-function msgErroArq(e){
+function msgErroArq(e,substituindo){
   const n=e&&e.name;
   if(n==='ConfigError') return e.message;
-  if(n==='NoModificationAllowedError'||n==='InvalidStateError') return 'O arquivo está aberto em algum computador (feche o Excel e tente de novo).';
+  if(n==='NoModificationAllowedError'||n==='InvalidStateError') return substituindo
+    ? 'O arquivo está aberto no Excel em algum computador, e o Windows não deixa substituir um arquivo aberto. Peça para quem estiver com ele aberto fechar o Excel e clique em “Tentar salvar de novo”. ('+n+')'
+    : 'A pasta da rede não aceitou a gravação. Clique em “Tentar salvar de novo”; se continuar, confira se você tem permissão para gravar nesta pasta no Explorador de Arquivos. ('+n+')';
   if(n==='NotAllowedError'||n==='SecurityError') return 'Sem permissão para gravar nesta pasta.';
   if(n==='NotFoundError') return 'Pasta não encontrada (foi renomeada ou movida?). Revise em Configurações → Pastas da rede.';
   return (e&&e.message)||String(e);
@@ -2352,7 +2354,7 @@ async function checarPastaPlan(){
 async function salvarNaRede(arqs){
   const res=[];
   for(const a of arqs){
-    const r={rot:a.rot,dest:a.dest,nome:a.nome,pasta:'',unc:'',status:'',det:'',blob:a.blob};
+    const r={rot:a.rot,dest:a.dest,nome:a.nome,nomeOrig:a.nome,modo:a.modo,pasta:'',unc:'',status:'',det:'',blob:a.blob}; let substituindo=false;
     try{
       let dir=await dirDe(a.dest), extra=[];
       if(a.dest==='plan'){ const x=await pastaAnoMes(dir); if(!x){ r.status='não salvo'; r.det='A pasta do mês não foi criada.'; res.push(r); continue; } dir=x.h; extra=x.segs; if(x.aviso) r.det=x.aviso; }
@@ -2365,10 +2367,10 @@ async function salvarNaRede(arqs){
         if(f){ const quando=fmtTs(new Date(f.lastModified).toISOString());
           const ok=await perguntar({titulo:'Substituir o arquivo anual?',html:`<p style="margin-top:0">Já existe <b>${esc(nome)}</b> em <b>${esc(r.pasta)}</b>, salvo em ${quando}.</p><p>Substituir pela versão atualizada agora? A versão anterior será apagada.</p>`,ok:'Substituir',cancelar:'Manter a anterior'});
           if(!ok){ r.nome=nome; r.status='mantido'; r.det=`A versão anterior (de ${quando}) foi mantida, por escolha do usuário.`; res.push(r); continue; }
-          r.det=`Substituiu a versão de ${quando}.`; }
+          r.det=`Substituiu a versão de ${quando}.`; substituindo=true; }
       }
       await gravarArq(dir,nome,a.blob); r.nome=nome; r.status='salvo';
-    }catch(e){ console.error(e); r.status='falhou'; r.det=msgErroArq(e); }
+    }catch(e){ console.error(e); r.status='falhou'; r.det=msgErroArq(e,substituindo); }
     res.push(r);
   }
   return res;
@@ -2454,12 +2456,23 @@ function renderAuditoria(){
   return {titulo:'Relatório de auditoria da atualização',corpo:`
     ${falhas.length?`<div class="msg err" style="margin-top:0"><b>${falhas.length} ${plural(falhas.length,'arquivo não foi salvo','arquivos não foram salvos')}.</b> Veja o motivo na tabela de arquivos e use “Baixar” para não perder o arquivo.</div>`:''}
     ${htmlAuditoria(a)}
-    ${res.length?`<div class="row" style="gap:6px;margin:-4px 0 8px">${res.map((r,i)=>`<button class="btn sm ${r.status==='falhou'||r.status==='não salvo'?'':'ghost'}" data-act="audBaixar" data-i="${i}">Baixar ${esc(r.rot)}</button>`).join('')}${FS_OK&&window.showSaveFilePicker?`<span class="muted small" style="align-self:center">ou</span>${res.map((r,i)=>`<button class="btn sm link" data-act="audSalvarComo" data-i="${i}">Salvar ${esc(r.rot)} em outro lugar…</button>`).join('')}`:''}</div>`:''}
+    ${res.length?`<div class="row" style="gap:6px;margin:-4px 0 8px">${res.map((r,i)=>`${(r.status==='falhou'||r.status==='não salvo')&&r.modo&&a.modo==='rede'?`<button class="btn sm" data-act="audRetentar" data-i="${i}">Tentar salvar de novo: ${esc(r.rot)}</button>`:''}<button class="btn sm ${r.status==='falhou'||r.status==='não salvo'?'':'ghost'}" data-act="audBaixar" data-i="${i}">Baixar ${esc(r.rot)}</button>`).join('')}${FS_OK&&window.showSaveFilePicker?`<span class="muted small" style="align-self:center">ou</span>${res.map((r,i)=>`<button class="btn sm link" data-act="audSalvarComo" data-i="${i}">Salvar ${esc(r.rot)} em outro lugar…</button>`).join('')}`:''}</div>`:''}
     ${confHTML}`,
     rodape:a.confirmacao?`<span class="spacer">${a.confirmacao.ok?'✓ Conferido':'Problema registrado'} em ${fmtTs(a.confirmacao.em)}.</span><button class="btn ghost" data-act="audDoc">Baixar relatório</button><button class="btn" data-act="fechar">Fechar</button>`
       :`<span class="spacer">Confira os arquivos nas pastas e confirme.</span><button class="btn ghost" data-act="audDoc">Baixar relatório</button><button class="btn ghost" data-act="audProblema">Encontrei um problema</button><button class="btn" data-act="audOk">✓ Os arquivos estão corretos</button>`};
 }
 ACT.copiarTxt=b=>{ try{ navigator.clipboard.writeText(b.dataset.txt); toast('Endereço copiado. Cole na barra do Explorador de Arquivos.'); }catch(e){ toast(b.dataset.txt); } };
+ACT.audRetentar=async b=>{
+  const i=+b.dataset.i, keep=AUD, r=keep.res[i]; if(!r||!r.blob) return;
+  if(!redePronta()){ const ok=await pedirPermissoes('Para tentar de novo, libere o acesso às pastas da rede.'); AUD=keep; abrirModal(renderAuditoria); if(!ok) return; }
+  toast('Tentando salvar de novo…');
+  const nr=(await salvarNaRede([{dest:r.dest,rot:r.rot,nome:r.nomeOrig,modo:r.modo,blob:r.blob}]))[0];
+  AUD=keep; keep.res[i]=nr;
+  const fi=keep.a.arquivos.findIndex(f=>f.rot===r.rot); if(fi>=0) keep.a.arquivos[fi]={rot:nr.rot,nome:nr.nome,pasta:nr.pasta,status:nr.status,det:nr.det+(nr.status==='salvo'?' (salvo na nova tentativa)':'')};
+  logar('Nova tentativa',nr.nome,`${nr.rot}: ${nr.status}`); const x=(S.auditorias||[]).find(y=>y.id===keep.a.id); if(x) x.arquivos=keep.a.arquivos; salvar();
+  await regravarAuditoria(keep.a);
+  abrirModal(renderAuditoria); toast(nr.status==='salvo'?`${nr.rot} salvo.`:`${nr.rot}: ainda não foi possível salvar.`);
+};
 ACT.audBaixar=b=>{ const r=AUD.res[+b.dataset.i]; if(r&&r.blob) baixar(r.blob,r.nome); };
 ACT.audSalvarComo=async b=>{ const r=AUD.res[+b.dataset.i]; if(!r||!r.blob) return; try{ const fh=await window.showSaveFilePicker({suggestedName:r.nome,id:'naf-salvar-como'}); const w=await fh.createWritable(); await w.write(r.blob); await w.close(); toast('Cópia salva: '+fh.name); logar('Cópia salva',fh.name,r.rot); salvar(); }catch(e){ if(e.name!=='AbortError') toast(msgErroArq(e)); } };
 ACT.audDoc=()=>{ const a=AUD.a; baixar(new Blob([docAuditoria(a)],{type:'text/html'}),`auditoria_${a.iso.slice(0,16).replace('T','_').replace(':','h')}.html`); };
