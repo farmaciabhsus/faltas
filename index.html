@@ -1223,6 +1223,7 @@ function htmlPainelBackup(){
   else if(!redePronta()) rede=`<div class="msg warn" style="margin:10px 0 0">O navegador precisa da sua autorização para usar as pastas da rede nesta visita. <button class="btn sm" data-act="redeConectar">Conectar às pastas da rede</button></div>`;
   else rede=`<div class="status-line" style="margin-bottom:0"><span class="badge b-green">✓ Pastas da rede conectadas</span><span class="muted">${destOk('bk')?'Backup em '+esc(caminhoTxt('bk')):'Backup sem pasta na rede (vai para Downloads)'}</span>${DESTINOS.some(D=>!destOk(D.k))?' <button class="btn sm link" data-act="redeConfigurar">completar as pastas</button>':''}
       ${bkSess?`<span class="muted">· Ao abrir: ${esc(bkSess.acao)}${bkSess.arquivo?` (${esc(bkSess.arquivo)})`:''}</span>`:''}</div>`;
+  if(REDE.avisoPlan) rede+=`<div class="msg err" style="margin:10px 0 0">${esc(REDE.avisoPlan)} <button class="btn sm" data-act="redeConfigurar">Corrigir agora</button></div>`;
   return `<div class="card" style="border-color:${pend?'#E9D3A5':'var(--border-soft)'}">
     <div class="row" style="justify-content:space-between;align-items:center">
       <div style="flex:1;min-width:260px"><h2 style="margin:0">Dados e backup</h2>
@@ -2216,6 +2217,7 @@ async function wzProcurar(tudo){
 }
 ACT.wzDireto=async b=>{
   const D=DEST(b.dataset.k), h=await escolherPasta('naf-dest-'+D.k); if(!h) return;
+  if(D.k==='plan'&&(ehPastaMes(h.name)||ehPastaAno(h.name))){ WZ.msg=`“${esc(h.name)}” é a pasta de ${ehPastaAno(h.name)?'um ano':'um mês'}. Para a Planilha de Faltas (Excel), escolha a pasta <b>Registro de Faltas</b> (a que contém as pastas dos anos): o sistema escolhe sozinho o ano e o mês a cada dia.`; return desenharModal(true); }
   let id=await raizJaExiste(h); if(!id){ id='d'+Date.now(); WZ.raizes[id]={h,nome:h.name,unc:''}; }
   const alvo=[D.raiz,...D.segs].filter(Boolean); let j=-1; alvo.forEach((x,i)=>{ if(norm(x)===norm(h.name)) j=i; });
   let segs=[]; WZ.msg='';
@@ -2251,7 +2253,7 @@ ACT.wzSalvar=async()=>{
   logar('Pastas da rede','',`configuradas por ${REDE.cfg.operador}`);
   const faltam=DESTINOS.filter(D=>!dest[D.k]);
   fecharModal(); renderAll(); toast(faltam.length?`Configuração salva. Ainda sem pasta (vão para Downloads): ${faltam.map(D=>D.rot).join(', ')}.`:'Pastas da rede configuradas.');
-  verificarBackupRede(true);
+  await checarPastaPlan(); verificarBackupRede(true);
 };
 
 /* ---- gravação ---- */
@@ -2265,6 +2267,7 @@ function nomeNumeradoLocal(nome){ const i=nome.lastIndexOf('.'), m=contVersoes()
 async function proximoNumero(dirH,base,ext){ let max=0; const re=new RegExp('^'+escRe(base)+'_(\\d+)\\.'+escRe(ext)+'$','i'); for await (const [n] of dirH.entries()){ const m=n.match(re); if(m) max=Math.max(max,+m[1]); } return max+1; }
 function msgErroArq(e){
   const n=e&&e.name;
+  if(n==='ConfigError') return e.message;
   if(n==='NoModificationAllowedError'||n==='InvalidStateError') return 'O arquivo está aberto em algum computador (feche o Excel e tente de novo).';
   if(n==='NotAllowedError'||n==='SecurityError') return 'Sem permissão para gravar nesta pasta.';
   if(n==='NotFoundError') return 'Pasta não encontrada (foi renomeada ou movida?). Revise em Configurações → Pastas da rede.';
@@ -2284,19 +2287,66 @@ function moldeMes(nome){
   return null;
 }
 const aplicaMolde=(tpl,m)=>tpl.replace(/\{NOME:(U|C|L)\}/,(x,c)=>c==='U'?MESES[m].toUpperCase():c==='L'?MESES[m].toLowerCase():MESES[m]).replace('{MM}',pad(m+1)).replace('{M}',String(m+1));
+/* Que tipo de pasta é esta pelo nome: a de um ano (2026), a de um mês (Dezembro, 12 - Dezembro) ou outra (Registro de Faltas). */
+const ehPastaAno=n=>/^\s*(19|20)\d{2}\s*$/.test(n||'');
+const ehPastaMes=n=>!ehPastaAno(n)&&!!moldeMes(n||'');
+function erroConfig(msg){ const e=new Error(msg); e.name='ConfigError'; return e; }
+const DICA_PLAN='Corrija em Configurações → Pastas da rede → Alterar as pastas: para a Planilha de Faltas (Excel), escolha a pasta “Registro de Faltas” (a que contém as pastas dos anos).';
+/* Conserta pastas criadas por engano dentro da pasta do mês (ex.: Dezembro › 2026 › Dezembro): move os arquivos e apaga as pastas vazias, com confirmação. */
+async function repararAninhadas(mesH,mesNome,ano,m){
+  const Y=await achaSubdir(mesH,n=>norm(n)===ano); if(!Y) return;
+  const X=await achaSubdir(Y[1],n=>{ const x=moldeMes(n); return !!x&&x.mes===m; }); if(!X) return;
+  const arqs=[]; for await (const [n,h] of X[1].entries()){ if(h.kind==='file') arqs.push([n,h]); }
+  const ok=await perguntar({titulo:'Pastas criadas por engano',html:`<p style="margin-top:0">Dentro de <b>${esc(mesNome)}</b> existe <b>${esc(Y[0])} › ${esc(X[0])}</b>, criada por engano numa atualização anterior${arqs.length?`, com ${arqs.length} ${plural(arqs.length,'arquivo')}`:''}.</p>
+    <p>Mover ${arqs.length?'os arquivos para':'tudo para'} <b>${esc(mesNome)}</b> e apagar as pastas criadas por engano (${esc(Y[0])} › ${esc(X[0])})?</p><p class="muted small">Se já houver um arquivo com o mesmo nome, o movido recebe o próximo número livre. Nada é apagado antes de os arquivos estarem copiados.</p>`,ok:'Mover e apagar as pastas erradas',cancelar:'Deixar como está'});
+  if(!ok) return;
+  let movidos=0;
+  for(const [n,h] of arqs){
+    let alvo=n;
+    if(await arqExiste(mesH,alvo)){ const mm=n.match(/^(.*)_(\d+)(\.[^.]+)$/), base=mm?mm[1]:n.replace(/\.[^.]+$/,''), ext=(mm?mm[3]:n.match(/\.[^.]+$/)?.[0]||'').slice(1); alvo=`${base}_${await proximoNumero(mesH,base,ext)}.${ext}`; }
+    await gravarArq(mesH,alvo,await h.getFile()); movidos++;
+  }
+  await Y[1].removeEntry(X[0],{recursive:true});
+  let vazio=true; for await (const _ of Y[1].entries()){ vazio=false; break; }
+  if(vazio) await mesH.removeEntry(Y[0]);
+  logar('Pastas da rede',mesNome,`${movidos} ${plural(movidos,'arquivo movido','arquivos movidos')} de ${Y[0]} › ${X[0]} e pastas criadas por engano apagadas`);
+  toast(`${movidos} ${plural(movidos,'arquivo movido','arquivos movidos')} para ${mesNome}. Pastas criadas por engano apagadas.`);
+}
 async function pastaAnoMes(base){
-  const H=hoje(), ano=H.slice(0,4), m=+H.slice(5,7)-1;
-  let A=await achaSubdir(base,n=>norm(n)===ano);
-  if(!A){ const nome=await perguntar({titulo:'Criar a pasta do ano?',html:`<p style="margin-top:0">Não existe a pasta <b>${ano}</b> em <b>${esc(caminhoTxt('plan'))}</b>.</p>`,ok:'Criar pasta',campo:{rot:'Nome da pasta',valor:ano}}); if(!nome) return null; A=[nome,await base.getDirectoryHandle(nome,{create:true})]; }
+  const H=hoje(), ano=H.slice(0,4), m=+H.slice(5,7)-1, nb=base.name;
+  /* A pasta configurada já é a de um mês: usa só se for o mês atual; nunca cria ano/mês dentro dela */
+  if(ehPastaMes(nb)){
+    if(moldeMes(nb).mes!==m) throw erroConfig(`A pasta configurada para a Planilha (Excel) é a do mês “${nb}”, e hoje é ${MESES[m]}. O arquivo não foi salvo para não cair no mês errado. ${DICA_PLAN}`);
+    await repararAninhadas(base,nb,ano,m);
+    return {h:base,segs:[],aviso:`A pasta configurada é a do mês (${nb}). ${DICA_PLAN}`};
+  }
+  /* A pasta configurada já é a de um ano: usa só se for o ano atual */
+  let A;
+  if(ehPastaAno(nb)){
+    if(norm(nb)!==ano) throw erroConfig(`A pasta configurada para a Planilha (Excel) é a do ano “${nb}”, e hoje é ${ano}. O arquivo não foi salvo para não cair no ano errado. ${DICA_PLAN}`);
+    A=[null,base];
+  } else {
+    A=await achaSubdir(base,n=>norm(n)===ano);
+    if(!A){ const nome=await perguntar({titulo:'Criar a pasta do ano?',html:`<p style="margin-top:0">Não existe a pasta <b>${ano}</b> em <b>${esc(caminhoTxt('plan'))}</b>.</p>`,ok:'Criar pasta',campo:{rot:'Nome da pasta',valor:ano}}); if(!nome) return null; A=[nome,await base.getDirectoryHandle(nome,{create:true})]; }
+  }
   let M=await achaSubdir(A[1],n=>{ const x=moldeMes(n); return !!x&&x.mes===m; });
   if(!M){
     let tpl=null;
     const olha=async h=>{ for await (const [n,c] of h.entries()){ if(c.kind==='directory'){ const x=moldeMes(n); if(x) return x.tpl; } } return null; };
-    tpl=await olha(A[1]); if(!tpl){ const Ant=await achaSubdir(base,n=>norm(n)===String(+ano-1)); if(Ant) tpl=await olha(Ant[1]); }
-    const nome=await perguntar({titulo:'Criar a pasta do mês?',html:`<p style="margin-top:0">Não existe a pasta de <b>${MESES[m]}</b> em <b>${esc(caminhoTxt('plan'))} › ${esc(A[0])}</b>.</p><p class="muted small">${tpl?'O nome sugerido segue o padrão das pastas de mês que já existem.':'Confira o nome antes de criar.'}</p>`,ok:'Criar pasta',campo:{rot:'Nome da pasta',valor:aplicaMolde(tpl||'{MM} - {NOME:C}',m)}});
+    tpl=await olha(A[1]); if(!tpl&&A[0]){ const Ant=await achaSubdir(base,n=>norm(n)===String(+ano-1)); if(Ant) tpl=await olha(Ant[1]); }
+    const onde=[caminhoTxt('plan'),A[0]].filter(Boolean).join(' › ');
+    const nome=await perguntar({titulo:'Criar a pasta do mês?',html:`<p style="margin-top:0">Não existe a pasta de <b>${MESES[m]}</b> em <b>${esc(onde)}</b>.</p><p class="muted small">${tpl?'O nome sugerido segue o padrão das pastas de mês que já existem.':'Confira o nome antes de criar.'}</p>`,ok:'Criar pasta',campo:{rot:'Nome da pasta',valor:aplicaMolde(tpl||'{MM} - {NOME:C}',m)}});
     if(!nome) return null; M=[nome,await A[1].getDirectoryHandle(nome,{create:true})];
   }
-  return {h:M[1],segs:[A[0],M[0]]};
+  await repararAninhadas(M[1],M[0],ano,m);
+  return {h:M[1],segs:[A[0],M[0]].filter(Boolean)};
+}
+/* Avisa, ao abrir, se a pasta do Excel foi configurada como a pasta de um ano ou de um mês */
+async function checarPastaPlan(){
+  REDE.avisoPlan='';
+  if(!redePronta()||!destOk('plan')) return;
+  try{ const h=await dirDe('plan'); if(ehPastaMes(h.name)||ehPastaAno(h.name)) REDE.avisoPlan=`A pasta da Planilha de Faltas (Excel) está configurada como “${h.name}”, que é a pasta de ${ehPastaAno(h.name)?'um ano':'um mês'}. Ela precisa ser a “Registro de Faltas”, para o sistema escolher sozinho o ano e o mês.`; }catch(e){}
+  renderAll();
 }
 /* Salva cada arquivo na sua pasta. modo: 'numerar' (_1, _2…), 'substituir' (pergunta antes), 'novo'. */
 async function salvarNaRede(arqs){
@@ -2305,7 +2355,7 @@ async function salvarNaRede(arqs){
     const r={rot:a.rot,dest:a.dest,nome:a.nome,pasta:'',unc:'',status:'',det:'',blob:a.blob};
     try{
       let dir=await dirDe(a.dest), extra=[];
-      if(a.dest==='plan'){ const x=await pastaAnoMes(dir); if(!x){ r.status='não salvo'; r.det='A pasta do mês não foi criada.'; res.push(r); continue; } dir=x.h; extra=x.segs; }
+      if(a.dest==='plan'){ const x=await pastaAnoMes(dir); if(!x){ r.status='não salvo'; r.det='A pasta do mês não foi criada.'; res.push(r); continue; } dir=x.h; extra=x.segs; if(x.aviso) r.det=x.aviso; }
       r.pasta=caminhoTxt(a.dest)+(extra.length?' › '+extra.join(' › '):''); r.unc=uncDe(a.dest,extra); r.dirH=dir;
       let nome=a.nome;
       if(a.modo==='numerar'){ const i=nome.lastIndexOf('.'), base=nome.slice(0,i), ext=nome.slice(i+1), n=await proximoNumero(dir,base,ext); registrarVersao(nome,n); nome=`${base}_${n}.${ext}`; }
@@ -2475,9 +2525,9 @@ async function iniciarRede(){
   if(!REDE.cfg||!REDE.cfg.concluido){ renderAll(); if(!(REDE.cfg&&REDE.cfg.pulado)) abrirAssistente(); return; }
   for(const id of raizesUsadas()) await permRaiz(id,false);
   renderAll();
-  if(redePronta()) return verificarBackupRede(false);
+  if(redePronta()){ await checarPastaPlan(); return verificarBackupRede(false); }
   const ok=await pedirPermissoes('Ao abrir o sistema, ele confere o backup mais recente da pasta da rede e importa se for mais novo. Libere o acesso às pastas abaixo.');
-  if(ok) verificarBackupRede(false);
+  if(ok){ await checarPastaPlan(); verificarBackupRede(false); }
 }
 
 /* ---------- início ---------- */
