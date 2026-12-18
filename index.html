@@ -606,6 +606,15 @@ function lerCSV(bytes){
   if(hi<0) throw new Error('Não encontrei o cabeçalho "Medicamento/produto". Este importador espera o CSV "medicamentoEmFalta".');
   let dataLista=null, m;
   for(let i=0;i<hi;i++){ if((m=linhas[i].match(/Data Cadastro:\s*;?\s*(\d{2}\/\d{2}\/\d{4})/i))) dataLista=parseDataQualquer(m[1]); }
+  /* Cabeçalho do SIGAF (antes da tabela): guarda cada "Rótulo: valor" como veio, p.ex. quem exportou e quando */
+  const meta={campos:[],titulos:[]}, ehRot=t=>/^[^:]*[A-Za-zÀ-ÿ][^:]*:/.test(t);
+  for(let i=0;i<hi;i++){
+    const tk=linhas[i].split(';').map(x=>decodeEnt(x.replace(/^\s*"|"\s*$/g,'')).replace(/\s+/g,' ').trim()).filter(Boolean); const solto=[];
+    for(let k=0;k<tk.length;k++){ const mm=tk[k].match(/^([^:]*[A-Za-zÀ-ÿ][^:]*):\s*(.*)$/);
+      if(mm){ let val=mm[2].trim(); if(!val&&k+1<tk.length&&!ehRot(tk[k+1])){ val=tk[k+1]; k++; } if(meta.campos.length<14) meta.campos.push({rot:mm[1].trim().slice(0,60),val:val.slice(0,140)}); }
+      else solto.push(tk[k]); }
+    if(solto.length&&meta.titulos.length<4) meta.titulos.push(solto.join(' ').slice(0,160));
+  }
   const itens=[];
   for(let i=hi+1;i<linhas.length;i++){
     const l=linhas[i]; if(!l.trim()) continue;
@@ -613,8 +622,14 @@ function lerCSV(bytes){
     const nome=decodeEnt(p.slice(2,p.length-2).join(';')).replace(/\s+/g,' ').trim(); if(!nome) continue;
     itens.push({sigf:p[0],siad:p[1],nome,k:norm(nome),desab:p[p.length-2],status:p[p.length-1]});
   }
-  return {dataLista,itens};
+  return {dataLista,itens,meta};
 }
+/* Quem exportou do SIGAF e quem atualizou no sistema (vai para a Planilha de Faltas em Excel e PDF e para a auditoria) */
+function quemExportou(csv){ const c=csv&&csv.meta&&csv.meta.campos.find(x=>/USUARIO|EMITID|EXPORTAD|GERAD[OA] POR|RESPONSAVEL|OPERADOR|IMPRESS|SOLICITANT|\bPOR$/.test(norm(x.rot))); return c?c.val:''; }
+function textoSigaf(csv){ csv=csv||S.csv; if(!csv) return ''; const m=csv.meta;
+  if(!m||!m.campos.length) return csv.dataLista?`Lista do SIGAF de ${fmtBR(csv.dataLista)}`:'';
+  return 'Lista do SIGAF — '+m.campos.map(c=>c.val?`${c.rot}: ${c.val}`:c.rot).join(' · '); }
+function textoAtualizacao(csv){ csv=csv||S.csv; if(!csv) return ''; return `Atualizado no sistema por ${csv.resp||'—'} em ${csv.aplicadoEm}${csv.arquivo?` (arquivo ${csv.arquivo})`:''}`; }
 async function iniciarCSV(file){
   const csv=lerCSV(new Uint8Array(await file.arrayBuffer()));
   if(!S.meds.length){ return modalMsg('Importe o histórico primeiro','<p>Ainda não há medicamentos cadastrados. Comece pela importação do <b>Med_em_falta_Consolidado</b>.</p>'); }
@@ -669,6 +684,7 @@ function renderCSV(){
       <td>${acao==='encerrar'?`<input type="date" data-chg="csvSaiData" data-id="${e.id}" value="${val}" min="${e.ini}" style="max-width:150px">`:'<span class="muted small">—</span>'}</td></tr>`; }).join('');
   return {titulo:'Conferir a lista do SIGAF',
     corpo:`<div class="steps" style="margin-top:0">${passo(1,'Escolha o motivo','dos itens em “Entram em falta”.')}${passo(2,'Confira quem saiu','O padrão já está certo na maioria das vezes.')}${passo(3,'Clique em “Atualizar faltas”','no fim desta tela.')}</div>
+    ${c.meta&&c.meta.campos.length?`<div class="msg info" style="margin-top:0"><b>Dados do SIGAF neste arquivo</b> (vão para a Planilha de Faltas em Excel e PDF): ${c.meta.campos.map(x=>esc(x.val?`${x.rot}: ${x.val}`:x.rot)).join(' · ')}</div>`:`<div class="msg warn" style="margin-top:0">Este arquivo não traz dados de quem exportou do SIGAF.</div>`}
     <p class="muted small" style="margin-top:0">Arquivo: <b>${esc(P.arquivo)}</b>${c.dataLista?` — lista de <b>${fmtBR(c.dataLista)}</b>`:''}. Itens no arquivo: ${c.itens.length} ·
       <b>Totalmente desabastecido: ${cont('Totalmente desabastecido')}</b> · Sem demanda: ${cont('Sem Demanda')} · Sem falta: ${c.itens.filter(i=>!i.status).length}. Só os “totalmente desabastecidos” entram na planilha diária.</p>
     <div class="row" style="margin:8px 0 4px"><div class="field" style="max-width:190px"><label for="cLanc">Data de lançamento (dia 1 em falta dos novos)</label><input type="date" id="cLanc" value="${P.dataLanc}" data-chg="csvData"></div><div class="field" style="max-width:280px"><label for="cResp">Responsável por esta atualização</label><input type="text" id="cResp" data-inp="csvResp" value="${esc(P.resp!=null?P.resp:respPadrao())}" placeholder="Seu nome"></div></div>
@@ -734,7 +750,7 @@ ACT.csvAplicar=()=>{
     } else { e.lista=false; e.foraDesde=dl; fora++; dif.fora.push(medDe(e).nome); }
   });
   S.eps.filter(e=>!e.fim&&e.lista==null&&!ids.has(e.med)).forEach(e=>{ e.lista=false; e.foraDesde=dl; });
-  S.csv={arquivo:P.arquivo,dataLista:P.csv.dataLista,dataLanc:dl,aplicadoEm:agoraBR(),total:ids.size};
+  S.csv={arquivo:P.arquivo,dataLista:P.csv.dataLista,dataLanc:dl,aplicadoEm:agoraBR(),total:ids.size,meta:P.csv.meta||null,resp};
   logar('Lista diária (CSV)',P.arquivo,`${resp}: ${novos} ${plural(novos,'nova','novas')} · ${enc} ${plural(enc,'encerrada','encerradas')} · ${cont} continuam${criados?` · ${criados} cadastrados`:''}`);
   dif.cont=cont;
   fecharModal(); commit(); toast(`Lista atualizada: ${novos} novas, ${enc} encerradas, ${cont} continuam. Gerando os arquivos…`);
@@ -1527,6 +1543,9 @@ async function gerarPlanilhaXlsx(P,Sp){
   ws.getRow(2).height=27;
   const b2=ws.getCell('B2'); b2.value='Atualização'; b2.font={bold:true,size:11,color:{argb:'FFFFFFFF'}}; b2.fill={type:'pattern',pattern:'solid',fgColor:{argb:TEAL_ESCURO}}; b2.alignment={horizontal:'center',vertical:'middle'};
   const c2=ws.getCell('C2'); c2.fill={type:'pattern',pattern:'solid',fgColor:{argb:TEAL_ESCURO}};
+  const a2=ws.getCell('A2'), qx=quemExportou(S.csv);
+  a2.value=S.csv?`Exportado do SIGAF por: ${qx||'—'}   |   Atualizado no sistema por: ${S.csv.resp||'—'}`:'';
+  a2.font={size:9,color:{argb:'FFFFFFFF'}}; a2.fill={type:'pattern',pattern:'solid',fgColor:{argb:TEAL_ESCURO}}; a2.alignment={horizontal:'left',vertical:'middle',wrapText:true,indent:1};
   ws.mergeCells('D2:F2'); const d2=ws.getCell('D2'); d2.value=agoraExcel(); d2.numFmt='dd/mm/yyyy hh:mm'; d2.font={size:12,color:{argb:'FFFFFFFF'}}; d2.fill={type:'pattern',pattern:'solid',fgColor:{argb:TEAL_ESCURO}}; d2.alignment={horizontal:'center',vertical:'middle'};
   // Linha 3: cabeçalhos, faixa azul clara
   const heads=['MEDICAMENTO EM FALTA','DIA ENTRADA EM FALTA','HOJE','DIAS EM FALTA','PREVISÃO CHEGADA','MOTIVO'];
@@ -1552,6 +1571,15 @@ async function gerarPlanilhaXlsx(P,Sp){
   r++; const primeiraSusp=r;
   Sp.forEach(x=>lin(r++,x));
   if(Sp.length){ ws.addConditionalFormatting({ref:`B${primeiraSusp}:B${r-1}`,rules:[{type:'colorScale',cfvo:[{type:'min'},{type:'max'}],color:[{argb:'FFF8696B'},{argb:'FFFCFCFF'}]}]}); }
+  // Origem dos dados: o que veio do SIGAF e quem atualizou no sistema
+  const ts=textoSigaf(), ta=textoAtualizacao();
+  if(ts||ta){ r+=1;
+    [['DADOS DA LISTA DO SIGAF',ts],['ATUALIZAÇÃO NO SISTEMA',ta]].filter(x=>x[1]).forEach(([rot,val])=>{
+      ws.mergeCells(`A${r}:E${r}`); const c=ws.getCell(`A${r}`);
+      c.value={richText:[{font:{bold:true,size:8,color:{argb:'FF31859C'}},text:rot+': '},{font:{size:8,color:{argb:'FF404040'}},text:val}]};
+      c.alignment={wrapText:true,vertical:'top',horizontal:'left'}; ws.getRow(r).height=Math.max(12,Math.ceil((rot.length+val.length)/120)*11.5); r++; }); }
+  const rodape=t=>String(t||'').replace(/&/g,'&&').slice(0,240);
+  ws.headerFooter={oddFooter:'&L&7'+[ts,ta].filter(Boolean).map(t=>rodape(t).slice(0,115)).join('\n')};
   // destaca em rosa o motivo "Sem Estoque Estadual", igual à formatação condicional do arquivo original (coluna F, oculta)
   ws.addConditionalFormatting({ref:`F1:F${Math.max(r-1,4)}`,rules:[{type:'containsText',operator:'containsText',text:'Sem Estoque Estadual',formulae:[`NOT(ISERROR(SEARCH("Sem Estoque Estadual",F1)))`],style:{fill:{type:'pattern',pattern:'solid',bgColor:{argb:ROSA}}}}]});
   return wb.xlsx.writeBuffer();
@@ -1575,6 +1603,8 @@ function gerarPlanilhaPDF(P,Sp){
     doc.setFont('helvetica','bold'); doc.setFontSize(ft); doc.setTextColor(49,133,156); doc.text('Planilha de Faltas de Medicamentos',ML,y);
     y+=fsub*PT*1.6; doc.setFont('helvetica','normal'); doc.setFontSize(fsub); doc.setTextColor(90,99,80);
     doc.text(`Atualização: ${dataHoraArq()}   |   ${P.length} ${plural(P.length,'medicamento em falta','medicamentos em falta')}${Sp.length?`   |   ${Sp.length} ${plural(Sp.length,'suspenso','suspensos')}`:''}`,ML,y);
+    const fo=Math.max(fs-4,5.5); doc.setFontSize(fo);
+    [textoSigaf(),textoAtualizacao()].filter(Boolean).forEach(t=>doc.splitTextToSize(t,190).forEach(l=>{ y+=fo*PT*1.35; doc.text(l,ML,y); }));
     y+=fsub*PT+1.5;
     const base={theme:'grid',margin:{left:ML,right:ML,top:MT,bottom:MB},
       styles:{font:'helvetica',fontSize:fs,cellPadding:Math.max(.5,fs*.07),lineColor:[150,150,150],lineWidth:.15,textColor:[20,20,20],overflow:'linebreak',valign:'middle'},
@@ -2425,6 +2455,7 @@ function htmlAuditoria(a){
   <p>${bk?`${esc(fmtTs(bk.em))}: ${esc(bk.acao)}${bk.arquivo?` — <b>${esc(bk.arquivo)}</b>`:''}${bk.antes?` (antes: ${bk.antes.meds} medicamentos e ${bk.antes.eps} faltas; depois: ${bk.depois.meds} e ${bk.depois.eps})`:''}`:'Não houve conferência do backup da rede nesta sessão.'}</p>
   <h3>2. Lista do SIGAF aplicada</h3>
   <p>${a.csv?`Arquivo <b>${esc(a.csv.arquivo)}</b>${a.csv.dataLista?` · lista de ${fmtBR(a.csv.dataLista)}`:''} · data de lançamento ${fmtBR(a.csv.dataLanc)} · ${a.csv.total} totalmente desabastecidos`:'—'}</p>
+  ${a.csv&&textoSigaf(a.csv)?`<p class="muted small">${esc(textoSigaf(a.csv))}</p>`:''}
   <h3>3. Dados alterados</h3>
   <p><b>Entraram em falta (${d.novos.length})</b></p>${tab(['Medicamento','Início','Motivo'],d.novos.map(x=>[esc(x.nome),fmtBR(x.ini),esc(x.motivo)]))}
   <p><b>Faltas encerradas (${d.enc.length})</b></p>${tab(['Medicamento','Em falta desde','Último dia em falta'],d.enc.map(x=>[esc(x.nome),fmtBR(x.ini),fmtBR(x.fim)]))}
@@ -2453,6 +2484,7 @@ function pdfAuditoria(a){
   txt(bk?`${fmtTs(bk.em)}: ${bk.acao}${bk.arquivo?` — ${bk.arquivo}`:''}${bk.antes?` (antes: ${bk.antes.meds} medicamentos e ${bk.antes.eps} faltas; depois: ${bk.depois.meds} e ${bk.depois.eps})`:''}`:'Não houve conferência do backup da rede nesta sessão.');
   tit('2. Lista do SIGAF aplicada');
   txt(a.csv?`Arquivo ${a.csv.arquivo}${a.csv.dataLista?` · lista de ${fmtBR(a.csv.dataLista)}`:''} · data de lançamento ${fmtBR(a.csv.dataLanc)} · ${a.csv.total} totalmente desabastecidos`:'—');
+  if(a.csv&&textoSigaf(a.csv)) txt(textoSigaf(a.csv),8.5,false,[90,99,80]);
   tit('3. Dados alterados');
   txt(`Entraram em falta (${d.novos.length})`,9.5,true); tab(['Medicamento','Início','Motivo'],d.novos.map(x=>[x.nome,fmtBR(x.ini),x.motivo]));
   txt(`Faltas encerradas (${d.enc.length})`,9.5,true); tab(['Medicamento','Em falta desde','Último dia em falta'],d.enc.map(x=>[x.nome,fmtBR(x.ini),fmtBR(x.fim)]));
